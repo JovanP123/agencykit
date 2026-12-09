@@ -100,6 +100,8 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 | `/agencykit webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
 | `/agencykit doctor` | Health check |
 
+The simple commands (`status`, `graph`, `run`, `kill`, `pause`, `resume`, `queue`, `logs`, `output`, `memory`, `webhook`, `doctor`) run instantly: a plugin hook runs them directly and shows the output, without asking Claude. Anything that needs judgment or a confirmation (creating, editing, `remove`, `teardown`, channels) goes to Claude. On Windows the hook needs Git Bash, which Claude Code normally uses already.
+
 To stop everything: `kill --all`, then `pause --all`. In an agent's chat you can send `/status`, `/run`, `/stop`, `/pause`, `/resume` and `/help`.
 
 You can run the same commands from a terminal: `python ~/.agency/engine/agency.py status` (`python3` on macOS).

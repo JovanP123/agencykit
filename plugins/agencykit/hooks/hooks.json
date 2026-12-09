@@ -1,0 +1,17 @@
+{
+  "description": "agencykit fast path: simple /agencykit commands (status, kill, pause, resume, logs, ...) run directly, without a model call",
+  "hooks": {
+    "UserPromptExpansion": [
+      {
+        "matcher": "agencykit|agencykit:agencykit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"$OS\" = Windows_NT ]; then py=python; else py=python3; fi; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/hooks/fast.py\"",
+            "timeout": 100
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -32,7 +32,7 @@ API-key users run `auth set-api-key` instead. Bring this up once, not on every c
 Arguments: `$ARGUMENTS`
 
 1. **No arguments**: run `CTL status`, show it, then list the commands in one short line.
-2. **First word is a command**: run it right away and show the output as is.
+2. **First word is a command**: run it right away and show the output as is. (Usually a plugin hook already ran the simple commands without you, so you only see this when the hook is unavailable.)
 
 | Typed | Run |
 |---|---|
