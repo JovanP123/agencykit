@@ -52,13 +52,18 @@ def _rss_items(xml_text: str) -> list[dict]:
             t = _strip_ns(c.tag)
             if t == "link":
                 d.setdefault("link", c.get("href") or (c.text or "").strip())
-            elif t in ("title", "guid", "id", "pubDate", "published", "updated", "description", "summary"):
+            elif t in ("title", "guid", "id", "pubDate", "published", "updated", "description", "summary",
+                       "content", "encoded"):  # Atom <content>, RSS <content:encoded>
                 d.setdefault(t, (c.text or "").strip())
         summary = _html_to_text(d.get("description") or d.get("summary") or "")[:500]
-        items.append({"id": d.get("guid") or d.get("id") or d.get("link") or d.get("title"),
-                      "title": d.get("title", ""), "link": d.get("link", ""),
-                      "published": d.get("pubDate") or d.get("published") or d.get("updated", ""),
-                      "summary": summary})
+        item = {"id": d.get("guid") or d.get("id") or d.get("link") or d.get("title"),
+                "title": d.get("title", ""), "link": d.get("link", ""),
+                "published": d.get("pubDate") or d.get("published") or d.get("updated", ""),
+                "summary": summary}
+        content = _html_to_text(d.get("content") or d.get("encoded") or "")[:4000]
+        if content and content != summary:
+            item["content"] = content  # the article text the feed carries, when it carries more than a summary
+        items.append(item)
     return items
 
 
