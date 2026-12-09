@@ -1,5 +1,5 @@
 {
-  "name": "agency",
+  "name": "agencykit",
   "owner": {
     "name": "JovanP123"
   },
@@ -10,5 +10,5 @@
       "description": "Scheduled Claude agents that run as OS-level jobs (Windows Task Scheduler / macOS launchd) with refined memory and messaging."
     }
   ],
-  "description": "agency: scheduled Claude agents as OS-level jobs on Windows and macOS"
+  "description": "agencykit: Claude agents that live on your computer (Windows and macOS)"
 }

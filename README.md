@@ -43,7 +43,7 @@ In Claude Code:
 
 ```
 /plugin marketplace add JovanP123/agencykit
-/plugin install agency@agency
+/plugin install agency@agencykit
 ```
 
 Run `/reload-plugins` (or restart Claude Code), then:
@@ -68,8 +68,8 @@ If you use an API key instead, run `auth set-api-key`.
 ### Update
 
 ```
-claude plugin marketplace update agency
-claude plugin update agency@agency
+claude plugin marketplace update agencykit
+claude plugin update agency@agencykit
 ```
 
 Then run `/agency setup` again. Your agents, memories and channels in `~/.agency` are not touched.
@@ -145,7 +145,7 @@ Tokens are stored only in `~/.agency/config/` on your computer. Agents only acce
 
 ```
 /agency teardown                       # stops all runs and the hub, removes every OS job
-claude plugin uninstall agency@agency
+claude plugin uninstall agency@agencykit
 ```
 
 Your agents and settings stay in `~/.agency`. Delete that folder to remove everything, or run `/agency setup` to bring it all back.
