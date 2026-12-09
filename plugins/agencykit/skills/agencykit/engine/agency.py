@@ -671,7 +671,16 @@ def cmd_teardown(a) -> None:
           "delete that folder to remove everything, or run `setup` to bring it all back.")
 
 
+def _utf8_stdio() -> None:
+    """Agent output can hold any character; a Windows pipe defaults to cp1252 and would crash on print.
+    The hub reads this process's output as UTF-8. Streams swapped for StringIO (the hook) are left alone."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> None:
+    _utf8_stdio()
     ap = argparse.ArgumentParser(prog="agency")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup")
