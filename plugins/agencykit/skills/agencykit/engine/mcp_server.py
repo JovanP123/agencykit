@@ -146,6 +146,9 @@ class Tools:
             if not items:
                 raise ValueError("no items to propose")
             ch = self._chat_channel()
+            if core.DRY_RUN:
+                core.dry_note(f"would propose {len(items)} item(s) for {args['agent']} on {ch}: {args['question']}")
+                return "dry run: proposal not sent; finish now"
             pid = uuid.uuid4().hex[:6]
             props = core.open_proposals(a["name"])
             props[pid] = {"id": pid, "target": args["agent"], "items": items, "question": args["question"],

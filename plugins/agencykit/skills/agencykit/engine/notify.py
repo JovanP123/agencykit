@@ -31,6 +31,7 @@ import smtplib
 import urllib.request
 from email.message import EmailMessage
 
+import core
 from core import CONFIG, read_json
 
 UA = "Agency/1.0"
@@ -59,6 +60,9 @@ def _chunks(text: str, size: int) -> list[str]:
 
 
 def send(channel: str, text: str, subject: str | None = None) -> None:
+    if core.DRY_RUN:
+        core.dry_note(f"would send to {channel}: {(subject + ': ') if subject else ''}{text}")
+        return
     channels = load_channels()
     if channel not in channels:
         raise KeyError(f"channel '{channel}' is not defined in config/channels.json")

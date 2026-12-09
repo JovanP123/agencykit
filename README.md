@@ -35,7 +35,7 @@ Examples:
 | Python | 3.9+ as `python` (python.org or Miniconda) | 3.9+ as `python3` (Xcode CLT or Homebrew) |
 | Optional | `websocket-client` for two-way Slack/Discord, `google-api-python-client google-auth` for Google, and `cloudflared` for a public webhook URL. `/agencykit deps` installs the Python packages. | same |
 
-Agent runs that use Claude are billed to **your own** Claude subscription or API key.
+Agent runs that use Claude are billed to **your own** Claude subscription or API key. Each agent has a daily limit, `max_daily_usd` (default $5). Once it's reached, the agent's Claude runs wait until midnight and you're told once.
 
 ## Install
 
@@ -108,6 +108,7 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 | `/agencykit` or `status` | Panel: every agent's state (RUNNING, ready, paused), triggers, queue, next and last run, outputs, and the hub |
 | `/agencykit graph` | How agents, channels, inputs and outputs connect |
 | `/agencykit run <name> [input]` | Run now, optionally with an input payload |
+| `/agencykit dry-run <name> [input]` | Run without effects: lists the messages, outputs, pings and memory changes it would make. Add "without Claude" to stop at the prompt for free. |
 | `/agencykit kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
 | `/agencykit pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
 | `/agencykit queue <name> [--clear]` | Show or drop waiting events |
@@ -179,6 +180,21 @@ Tokens are stored only in `~/.agency/config/` on your computer. Agents only acce
 - **Schedule triggers** are real OS jobs: Task Scheduler tasks in `\Agency\` (`\Agency-<ns>\` for other namespaces), or LaunchAgents `com.agency.<name>` (`com.agency.<ns>.<name>`). They fire even if the hub isn't running.
 - **The hub** starts at login. On macOS, launchd keeps it alive. It runs the message listeners, the folder watcher and the webhook server on `127.0.0.1:8787` (other namespaces get the next free port), starts agents with queued events, and logs missed runs after sleep. It restarts itself when the config or the engine changes.
 - **A run** takes one event: the engine gathers the inputs, runs the script, then, only if needed, runs `claude -p` with the agent's tool allowlist (`--permission-mode dontAsk`) and a built-in MCP server (messaging, memory, emitting items, pinging agents, proposals). Then it dispatches the outputs. Each run's event, inputs, prompt and output are saved in `runs/<time>/`.
+
+### Safety
+
+- **Daily budget per agent** (`max_daily_usd`, default $5). Each Claude call also gets what's left as its own limit.
+- **Agents that book their own runs** can't book them closer than `min_agent_gap_minutes` (default 10), so a runaway rescheduling loop stays cheap.
+- **Login alerts.** If Claude's login stops working, failed runs say how to fix it, `status` and `doctor` warn, and the hub messages you once a day on one of your channels. It also warns a month before a `setup-token` token turns a year old.
+- **Dry runs** (`run <name> --dry-run`) show what an agent would do without sending, writing or pinging anything.
+
+### Tests
+
+```
+python -m unittest discover tests     # or: python -m pytest tests
+```
+
+The tests use a temporary folder and never touch `~/.agency` or your scheduled tasks.
 
 ### Limits
 

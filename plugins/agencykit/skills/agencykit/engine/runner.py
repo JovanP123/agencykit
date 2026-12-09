@@ -23,6 +23,10 @@ UNTRUSTED = ("webhook", "file", "message")
 INPUT_CHARS = 12_000  # per input, in Claude's prompt
 
 
+class BudgetReached(Exception):
+    """The agent's max_daily_usd is used up: runs that need Claude wait for tomorrow."""
+
+
 # ---------------------------------------------------------------- prompt building
 
 def _script_cmd(script: Path, s: dict) -> list[str]:
@@ -153,7 +157,8 @@ def _run_script(cfg: dict, s: dict, env: dict, run_dir: Path) -> tuple[str, dict
     return p.stdout, core.read_json(run_dir / "handoff.json")
 
 
-def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, prompt: str) -> dict:
+def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, prompt: str,
+                budget: float | None = None) -> dict:
     claude = s.get("claude_path")
     if not claude:
         raise RuntimeError("claude CLI not found; run `agency doctor`")
@@ -161,7 +166,9 @@ def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, promp
         "agency": {
             "command": s["python_path"],
             "args": [str(core.ENGINE / "mcp_server.py"), "--agent", cfg["name"], "--run-dir", str(run_dir)],
-            "env": {"AGENCY_HOME": str(core.HOME), "AGENCY_NS": core.NS},
+            "env": {"AGENCY_HOME": str(core.HOME), "AGENCY_NS": core.NS,
+                    **({"AGENCY_DRY_RUN": "1", "AGENCY_DRY_LOG": os.environ.get("AGENCY_DRY_LOG", "")}
+                       if core.DRY_RUN else {})},
         },
         **cfg["mcp_servers"],
     }}
@@ -180,8 +187,8 @@ def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, promp
         "--max-turns", str(cfg["max_turns"]),
         "--append-system-prompt", _system_prompt(cfg, event),
     ]
-    if cfg.get("max_budget_usd"):
-        cmd += ["--max-budget-usd", str(cfg["max_budget_usd"])]
+    if budget:
+        cmd += ["--max-budget-usd", f"{budget:.4f}"]
     (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
     p = subprocess.run(
         cmd, input=prompt, cwd=core.agent_dir(cfg["name"]), env=env,
@@ -194,10 +201,39 @@ def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, promp
     try:
         data = json.loads(p.stdout)
     except json.JSONDecodeError:
-        raise RuntimeError(f"claude exited {p.returncode}: {(p.stderr or p.stdout).strip()[-1500:]}")
+        err = (p.stderr or p.stdout).strip()[-1500:]
+        _check_auth(cfg, err)
+        raise RuntimeError(f"claude exited {p.returncode}: {err}")
     if data.get("is_error") or data.get("subtype") not in (None, "success"):
-        raise RuntimeError(f"claude run failed ({data.get('subtype')}): {str(data.get('result', ''))[-1500:]}")
+        err = str(data.get("result", ""))[-1500:]
+        _check_auth(cfg, err)
+        raise RuntimeError(f"claude run failed ({data.get('subtype')}): {err}")
+    if not core.DRY_RUN:
+        core.note_auth(True)
     return data
+
+
+def _check_auth(cfg: dict, err: str) -> None:
+    """A login problem gets a clear message, and status/doctor show it until a run succeeds."""
+    if core.AUTH_ERRORS.search(err):
+        if not core.DRY_RUN:
+            core.note_auth(False, err, cfg["name"])
+        raise RuntimeError("Claude login failed (expired or invalid), so unattended runs cannot use Claude. "
+                           "Fix: run `claude setup-token` in a terminal, then `agency auth set-token`. "
+                           f"Details: {err[:300]}")
+
+
+def _claude_budget(cfg: dict) -> float | None:
+    """The most this run may spend: the per-run limit, capped by what is left of today's."""
+    per_run = cfg.get("max_budget_usd")
+    daily = cfg.get("max_daily_usd")
+    if daily is None:
+        return per_run
+    left = round(daily - core.spent_today(cfg["name"]), 4)
+    if left <= 0.01:
+        raise BudgetReached(f"daily budget of ${daily:g} reached (spent ${core.spent_today(cfg['name']):.2f} today); "
+                            "runs that need Claude resume tomorrow. Raise max_daily_usd to allow more.")
+    return min(per_run, left) if per_run else left
 
 
 # ---------------------------------------------------------------- approvals
@@ -291,8 +327,11 @@ def _execute(name: str, event: dict) -> int:
             except Exception:
                 core.log_exception(f"re-register {name}")
 
-    run_dir = core.agent_dir(name) / "runs" / f"{started:%Y%m%d-%H%M%S}-{event.get('id', 'x')[:4]}"
+    dry = "-dry" if core.DRY_RUN else ""
+    run_dir = core.agent_dir(name) / "runs" / f"{started:%Y%m%d-%H%M%S}-{event.get('id', 'x')[:4]}{dry}"
     run_dir.mkdir(parents=True, exist_ok=True)
+    if core.DRY_RUN:
+        os.environ["AGENCY_DRY_LOG"] = str(run_dir / "dry_run.txt")
     core.write_json(run_dir / "event.json", event)
     core.write_json(core.agent_dir(name) / ".current.json", {**info, "pid": os.getpid(), "run_dir": run_dir.name})
 
@@ -333,8 +372,24 @@ def _execute(name: str, event: dict) -> int:
             else:
                 context = (handoff or {}).get("context") or stdout
         if cfg["mode"] == "llm" or context is not None:
-            data = _run_claude(cfg, s, env, run_dir, event, _task_prompt(cfg, info, event, inputs, context))
-            result, cost = str(data.get("result", "")), data.get("total_cost_usd")
+            prompt = _task_prompt(cfg, info, event, inputs, context)
+            if os.environ.get("AGENCY_DRY_NO_CLAUDE") == "1":
+                (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+                result = f"(dry run without Claude: the prompt it would get is in {run_dir / 'prompt.md'})"
+            else:
+                data = _run_claude(cfg, s, env, run_dir, event, prompt, _claude_budget(cfg))
+                result, cost = str(data.get("result", "")), data.get("total_cost_usd")
+    except BudgetReached as e:
+        status, error = "skipped", str(e)
+        today = core.now().date().isoformat()
+        if state.get("budget_notified") != today and not core.DRY_RUN:
+            state["budget_notified"] = today
+            core.save_state(name, state)
+            for ch in core.result_channels(cfg):
+                try:
+                    io_outputs.say(cfg, ch, error, subject=f"[{name}] daily budget reached")
+                except Exception as ex:
+                    core.engine_log(f"{name}: budget notice to {ch} failed: {ex}")
     except Exception as e:
         status, error = "error", str(e)
         core.log_exception(f"{name}: run failed")
@@ -348,8 +403,9 @@ def _execute(name: str, event: dict) -> int:
     delivered = []
     if status == "ok":
         delivered = io_outputs.dispatch(cfg, event, result, run_dir)
-        io_inputs.commit(name, updates)
-    elif cfg["notify_on_error"]:
+        if not core.DRY_RUN:
+            io_inputs.commit(name, updates)
+    elif status == "error" and cfg["notify_on_error"]:
         targets = [event["channel"]] if event.get("type") == "message" else core.result_channels(cfg)
         for ch in targets:
             try:
@@ -365,6 +421,9 @@ def _finish(name, cfg, state, info, run_dir, t0, status, result, cost, error, de
              "cost_usd": cost, "delivered": delivered, "silent": result == SILENT, "run_dir": run_dir.name}
     if error:
         entry["error"] = error[:500]
+    if core.DRY_RUN:  # no run log, no state: a dry run leaves the agent as it was
+        core.write_json(run_dir / "dry_run.json", entry)
+        return 0 if status == "ok" else 1
     core.append_run(name, entry)
     state = {**core.load_state(name), "last_run": info["started"], "last_status": status}
     core.save_state(name, state)
@@ -420,6 +479,20 @@ def run(name: str, event: dict) -> int:
         lock.release()
     _kick_all()  # this agent's late events, and agents it pinged
     return code
+
+
+def dry_run(name: str, event: dict) -> int:
+    """Run once with every side effect listed instead of done. Never queues, never drains: the
+    agent's real events must not run in dry mode."""
+    event = {"id": os.urandom(6).hex(), "created": core.iso(core.now()), "chain": [], **event}
+    lock = _lock(name)
+    if not lock.acquire(wait=False):
+        raise SystemExit(f"{name} is running now; try the dry run when it has finished")
+    try:
+        return _execute(name, event)
+    finally:
+        (core.agent_dir(name) / ".current.json").unlink(missing_ok=True)
+        lock.release()
 
 
 def drain(name: str) -> None:

@@ -23,6 +23,7 @@ from pathlib import Path
 
 import core
 import listeners
+import notify
 import runner
 
 LOCK = core.HOME / "hub.lock"
@@ -247,6 +248,27 @@ def _watch_files() -> None:
         STOP.wait(5)
 
 
+# ---------------------------------------------------------------- login alert
+
+def _auth_alert() -> None:
+    """Once a day, tell the user on one of their channels when Claude's login failed or the
+    token is about to expire, so unattended runs do not fail unnoticed."""
+    warn = core.auth_warning()
+    if not warn:
+        return
+    p = core.CONFIG / "auth_alert.json"
+    today = core.now().date().isoformat()
+    if (core.read_json(p, {}) or {}).get("sent") == today:
+        return
+    chans = list(dict.fromkeys(c for a in _agents() if a["enabled"] for c in core.result_channels(a)))
+    for ch in chans[:1]:
+        try:
+            notify.send(ch, warn, subject="agencykit: Claude login")
+            core.write_json(p, {"sent": today})
+        except Exception as e:
+            core.engine_log(f"hub: login alert to {ch} failed: {e}")
+
+
 # ---------------------------------------------------------------- main loop
 
 def main() -> int:
@@ -283,6 +305,11 @@ def main() -> int:
                         and now - last_kick.get(a["name"], 0) > 10:
                     last_kick[a["name"]] = now
                     core.spawn_agency("drain", a["name"])
+            if n % 1800 == 1:  # about once an hour
+                try:
+                    _auth_alert()
+                except Exception:
+                    core.log_exception("hub login alert")
             if n % 5 == 0:
                 _write_status()
                 if _fingerprint() != fp:

@@ -125,6 +125,8 @@ def record_emit(run_dir: Path, items: list, to: list[str] | None) -> None:
 def say(cfg: dict, channel: str, text: str, subject: str | None = None) -> None:
     """Send to a channel and, if it is one of the agent's conversations, record it in the thread."""
     notify.send(channel, text, subject)
+    if core.DRY_RUN:
+        return
     if channel in core.message_channels(cfg):
         core.append_thread(cfg["name"], channel, "agent", text)
 
@@ -146,6 +148,13 @@ def dispatch(cfg: dict, event: dict, result: str, run_dir: Path) -> list[str]:
         return got
 
     def attempt(label: str, fn) -> None:
+        if core.DRY_RUN:  # list what would be delivered, deliver nothing
+            o = next((o for o in cfg["outputs"] if core.output_name(o) == label), None)
+            what = (f"{len(items_for(o))} item(s)" if o and o["type"] in ("log", "folder", "sheet", "agent")
+                    else f"the result ({len(result)} chars)")
+            core.dry_note(f"output {label}: would get {what}")
+            done.append(label)
+            return
         try:
             fn()
             done.append(label)

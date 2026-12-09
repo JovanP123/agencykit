@@ -39,6 +39,7 @@ Arguments: `$ARGUMENTS`
 | `status`, `list`, `ls` | `CTL status` |
 | `graph` | `CTL graph`: how agents, channels and outputs connect |
 | `run <name> [input]` | `CTL run <name> --bg`, plus `--input '<json or text>'` if given |
+| `dry-run <name> [input]`, `test <name>` | `CTL run <name> --dry-run [--input ...]`. Add `--no-claude` if the user wants it free. Show the "would have done" list. |
 | `kill <name>`, `stop <name>`, `kill --all` | `CTL kill ...` |
 | `pause <name>`, `pause --all` / `resume <name>`, `resume --all` | `CTL pause ...` / `CTL resume ...` |
 | `queue <name> [--clear]` | `CTL queue ...` |
@@ -129,7 +130,7 @@ Ask only what is missing. Use AskUserQuestion for several points. For a pipeline
 - **Channel credentials**: the user gives them per agent at creation (see Channels). Ask for them if missing. Name the channel `<agent>-<type>` and test it.
 - **What it may do**: the allowed tools (see Permissions).
 - **Starting memory**: facts it should know from the first run.
-- Optional: a model (default `sonnet`; `haiku` for trivial tasks, `opus` for hard ones), `max_budget_usd`, and `wake_to_run` (Windows only).
+- Optional: a model (default `sonnet`; `haiku` for trivial tasks, `opus` for hard ones), `max_budget_usd` (per run), `max_daily_usd` (per day, default $5), and `wake_to_run` (Windows only).
 
 ### 2. Split the work: script first, Claude for the rest
 
@@ -179,18 +180,19 @@ Run `CTL new <name> [--script py]` for each agent. Names are lowercase letters, 
 
 Here `script-maker` would have `"triggers": [{"type": "agent", "from": "news-scraper"}]` and, for example, a folder output and a channel output.
 
-Other fields, with their defaults: `enabled` (true), `mcp_servers` ({}), `notify_on_error` (true), `thread_max_messages` (20), `timeout_minutes` (30), `max_turns` (40), `max_budget_usd` (null), `wake_to_run` (false), `trigger_editors` ([]).
+Other fields, with their defaults: `enabled` (true), `mcp_servers` ({}), `notify_on_error` (true), `thread_max_messages` (20), `timeout_minutes` (30), `max_turns` (40), `max_budget_usd` (null, per run), `max_daily_usd` (5.0; null = no daily limit), `wake_to_run` (false), `trigger_editors` ([]), `min_agent_gap_minutes` (10).
 
 Write the scripts. Seed `memory.md`, which is a compact description, not a log.
 
 ### 4. Install and test
 
 1. Install the downstream agents first: `CTL install <name>`. This validates the agent, registers the schedule with the OS, and makes the hub pick up its listeners.
-2. Test with real data:
+2. Dry-run first: `CTL run <name> --dry-run [--input '<json>']` runs the script and Claude with real inputs but sends, writes and pings nothing. It lists what it would have done (messages, outputs, pings, memory and trigger-table changes), and leaves no run log and no state. `--no-claude` stops at Claude's prompt and costs nothing. Its files are in `runs/<time>-dry/`.
+3. Then test with real data:
    - `CTL run <name> --input '<json>'` runs it in the foreground. Use `ping <name> --payload '<json>' --from <agent>` to test as if another agent sent it.
    - Then check the downstream agents with `CTL logs <name>` and `CTL output <name>`.
-3. For chat agents, ask the user to send the bot a message and watch `CTL logs`.
-4. Finish with `CTL graph` and `CTL status`.
+4. For chat agents, ask the user to send the bot a message and watch `CTL logs`.
+5. Finish with `CTL graph` and `CTL status`.
 
 ## The trigger table
 
@@ -204,7 +206,13 @@ An agent's `triggers` list is its trigger table. `CTL triggers <name>` shows it 
   Each edit validates the table and re-registers the OS job.
 - **Agents** edit only schedule rows, and only of agents whose `trigger_editors` lists them. Put the agent's own name there to let it reschedule itself. They use the `edit_trigger_table` tool, or `ak.schedule_at` / `ak.edit_triggers` in scripts.
 - **Learning schedules** (active recall, spaced repetition): give the quiz agent `"trigger_editors": ["<itself>"]` and `"inevitable": true`. Each run reads its payload (which card, the current interval), quizzes, then books the next review with `schedule_at(now + interval, {...})`. It widens the interval when recall was good and shortens it when it was not.
+- Agents cannot book runs closer than `min_agent_gap_minutes` (default 10) to now or to each other, nor `every_minutes` below it. Several items due at once go in one row with a list payload. The user is not limited.
 - One-off rows that have passed are dropped at the next edit. Up to 200 can be pending. The OS holds the next 40 of them, and later ones move up after each run.
+
+## Cost and login safety
+
+- **Daily budget:** `max_daily_usd` (default $5) caps what an agent's runs may cost per day. Each Claude call also gets the remaining amount as its limit. Once the cap is reached, runs that need Claude are skipped (logged as `skipped`) until midnight, and the user is told once on the agent's channel. Script-only runs are free and never blocked. `CTL doctor` shows each agent's spending today.
+- **Login failures:** when a run fails because Claude's login expired or is invalid, the error tells the user how to fix it. `CTL status` and `CTL doctor` keep warning until a run succeeds, and the hub sends the warning once a day to one of the user's channels. It also warns a month before a `setup-token` token turns a year old.
 
 ## Editing an agent
 

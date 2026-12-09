@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -56,6 +56,11 @@ GRACE_MINUTES = 15  # a scheduled run starting later than this counts as a catch
 TASK_FOLDER = "Agency" if DEFAULT_NS else f"Agency-{NS}"
 LABEL_PREFIX = "com.agency." if DEFAULT_NS else f"com.agency.{NS}."
 DEFAULT_WEBHOOK_PORT = 8787
+
+# `agency run <name> --dry-run`: the run happens, but nothing leaves it. Sends, outputs, pings,
+# memory writes and trigger edits are listed in the run's dry_run.txt instead (see dry_note).
+DRY_RUN = os.environ.get("AGENCY_DRY_RUN") == "1"
+TOKEN_WARN_DAYS = 330  # `claude setup-token` tokens last a year: warn a month ahead
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -107,11 +112,17 @@ DEFAULTS: dict = {
     "thread_max_messages": 20,  # conversation messages shown to a message-triggered run
     "timeout_minutes": 30,
     "max_turns": 40,
-    "max_budget_usd": None,
+    "max_budget_usd": None,  # per run
+    # per calendar day, all runs together; once reached, runs that need Claude are skipped until
+    # midnight and the user is told once. null = no daily limit
+    "max_daily_usd": 5.0,
     "wake_to_run": False,
     # agents that may edit this agent's schedule rows in its trigger table (its own name lets it
     # reschedule itself, e.g. spaced repetition); the user can always edit it
     "trigger_editors": [],
+    # an agent editing a trigger table may not book runs closer than this to now, to each other,
+    # or every_minutes below it (stops a runaway self-scheduling loop); the user is not limited
+    "min_agent_gap_minutes": 10,
 }
 
 
@@ -243,7 +254,14 @@ def agent_names() -> list[str]:
 
 def load_agent(name: str) -> dict:
     path = agent_dir(name) / "agent.json"
-    raw = read_json(path)
+    for attempt in range(5):  # someone may be saving it right now (an editor, not our atomic write)
+        try:
+            raw = read_json(path)
+            break
+        except json.JSONDecodeError:
+            if attempt == 4:
+                raise SystemExit(f"agent '{name}': agent.json is not valid JSON ({path})")
+            time.sleep(0.2)
     if raw is None:
         raise SystemExit(f"No agent '{name}' (missing {path})")
     cfg = {**DEFAULTS, **raw}
@@ -581,6 +599,9 @@ def edit_triggers(name: str, add: list | None = None, remove: list | None = None
                 and cfg["triggers"][n - 1].get("type") != "schedule"]
         if bad:
             raise ValueError("agents may only add or remove schedule rows")
+        gap = int(cfg.get("min_agent_gap_minutes") or 0)
+        if gap:
+            _check_gap(cfg, add, remove, gap)
     trig = list(cfg["triggers"])
     for n in remove:
         if not 1 <= n <= len(trig):
@@ -605,10 +626,100 @@ def edit_triggers(name: str, add: list | None = None, remove: list | None = None
     errs = validate_agent(new)
     if errs:
         raise ValueError("; ".join(errs))
+    if DRY_RUN:
+        dry_note(f"trigger table of {name}: would add {add or []}, remove rows {sorted(remove)}")
+        return new
     save_agent(name, new)
     from scheduler import install_agent
     install_agent(new)
     return new
+
+
+def _check_gap(cfg: dict, add: list, remove: list, gap: int) -> None:
+    soon = now() + dt.timedelta(minutes=gap)
+    kept = [t for i, t in enumerate(cfg["triggers"], 1) if i not in remove]
+    others = [d for t in kept if t.get("type") == "schedule" and t.get("at") and (d := _parse_at(t["at"]))]
+    for t in add:
+        if t.get("every_minutes") is not None and int(t["every_minutes"]) < gap:
+            raise ValueError(f"every_minutes must be at least {gap} (min_agent_gap_minutes)")
+        if t.get("at"):
+            d = _parse_at(t["at"])
+            if not d:
+                continue  # reported by the format check
+            if d < soon:
+                raise ValueError(f"{t['at']} is too soon: agents may book runs at least {gap} min ahead "
+                                 f"(min_agent_gap_minutes), so from {soon:%Y-%m-%dT%H:%M}")
+            near = [o for o in others if abs((o - d).total_seconds()) < gap * 60]
+            if near:
+                raise ValueError(f"{t['at']} is within {gap} min of another booked run ({near[0]:%Y-%m-%dT%H:%M}); "
+                                 "put both in one row (a list payload) or space them out")
+            others.append(d)
+
+
+# ---------------------------------------------------------------- dry runs, budget, auth
+
+def dry_note(text: str) -> None:
+    """Record a side effect a dry run skipped. The runner prints these after the run."""
+    path = os.environ.get("AGENCY_DRY_LOG")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text.replace("\n", " ")[:600] + "\n")
+
+
+def spent_today(name: str) -> float:
+    """What this agent's runs cost today (local date), from its run log."""
+    p = agent_dir(name) / "runs.jsonl"
+    if not p.exists():
+        return 0.0
+    today = now().date().isoformat()
+    total = 0.0
+    for line in p.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if str(r.get("started", "")).startswith(today) and isinstance(r.get("cost_usd"), (int, float)):
+            total += r["cost_usd"]
+    return round(total, 4)
+
+
+AUTH_ERRORS = re.compile(r"oauth token|invalid api key|authentication_error|authentication failed|"
+                         r"\b401\b|please run /login|not logged in|invalid bearer|token has expired|"
+                         r"credit balance is too low", re.I)
+
+
+def auth_state_path() -> Path:
+    return CONFIG / "auth_state.json"
+
+
+def note_auth(ok: bool, error: str = "", agent: str = "") -> None:
+    """Remember whether Claude's login worked in the latest run that used it."""
+    p = auth_state_path()
+    if ok:
+        if p.exists():
+            p.unlink(missing_ok=True)
+    else:
+        write_json(p, {"failed": iso(now()), "agent": agent, "error": error[:300]})
+
+
+def auth_warning() -> str | None:
+    """A line for status and doctor when unattended runs cannot (or soon cannot) reach Claude."""
+    st = read_json(auth_state_path(), {}) or {}
+    if st.get("failed"):
+        return (f"Claude login FAILED in {st.get('agent')}'s run at {st['failed'][:16].replace('T', ' ')}. "
+                "Run `claude setup-token` in a terminal, then `agency auth set-token`.")
+    a = auth()
+    if a.get("oauth_token"):
+        if a.get("set"):
+            since = parse_iso(a["set"])
+        else:  # saved before the date was recorded: the file's date is when it was set
+            f = CONFIG / "auth.json" if (CONFIG / "auth.json").exists() else ROOT / "config" / "auth.json"
+            since = dt.datetime.fromtimestamp(f.stat().st_mtime)
+        age = (now() - since).days
+        if age >= TOKEN_WARN_DAYS:
+            return (f"the Claude token is {age} days old and tokens last about a year. Renew it: "
+                    "`claude setup-token`, then `agency auth set-token`.")
+    return None
 
 
 # ---------------------------------------------------------------- state and run log
@@ -664,6 +775,9 @@ def write_memory(name: str, text: str, max_words: int) -> None:
     n = word_count(text)
     if n > max_words:
         raise ValueError(f"memory is {n} words; the limit is {max_words}. Refine and condense it, do not append.")
+    if DRY_RUN:
+        dry_note(f"memory of {name} would become: {text.strip()}")
+        return
     write_text_atomic(memory_path(name), text.strip() + "\n")
 
 
@@ -675,6 +789,9 @@ def write_shared(text: str) -> None:
     n = word_count(text)
     if n > SHARED_MEMORY_MAX_WORDS:
         raise ValueError(f"shared memory is {n} words; the limit is {SHARED_MEMORY_MAX_WORDS}. Condense it.")
+    if DRY_RUN:
+        dry_note(f"shared memory would become: {text.strip()}")
+        return
     with FileLock(SHARED / ".lock", stale_seconds=60):
         write_text_atomic(SHARED_MEMORY, text.strip() + "\n")
 
@@ -824,6 +941,10 @@ def ping_agent(source: str, target: str, payload, batch: str = "item", chain: li
     if target not in agent_names():
         raise RuntimeError(f"agent '{target}' does not exist")
     payloads = payload if (batch == "item" and isinstance(payload, list)) else [payload]
+    if DRY_RUN:
+        for p in payloads:
+            dry_note(f"would wake {target} with {json.dumps(p, ensure_ascii=False, default=str)}")
+        return [{"id": "dry-run"} for _ in payloads]
     # no kick here: this may run inside another agent's process tree; the hub (or the run that
     # finishes) starts the target, so killing the source never takes the target down with it
     return [enqueue(target, {"type": "agent", "source": source, "payload": p, "note": note, "chain": chain},

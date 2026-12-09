@@ -13,6 +13,8 @@
   triggers <name> add <json> | remove <n> [n ...] | at <YYYY-MM-DDTHH:MM> [--payload X]
                                       edit it; the OS job is re-registered
   run <name> [--bg] [--input X]       run now (queued if busy); --input becomes the trigger payload
+  run <name> --dry-run [--no-claude]  run without effects: sends, outputs, pings, memory and trigger
+                                      edits are listed, not done; --no-claude stops at Claude's prompt
   ping <name> --payload X [--from A]  queue a run as if agent A pinged it
   kill <name> | --all                 stop a run in progress (alias: stop)
   pause <name> | --all                stop future runs and event processing (alias: disable)
@@ -294,8 +296,35 @@ def cmd_kill(a) -> None:
         print("no agent is running")
 
 
+def _dry_run(a) -> None:
+    import runner
+    core.DRY_RUN = True
+    os.environ["AGENCY_DRY_RUN"] = "1"  # for the script and Claude's tools
+    if a.no_claude:
+        os.environ["AGENCY_DRY_NO_CLAUDE"] = "1"
+    code = runner.dry_run(a.name, {"type": "manual", "payload": _parse_value(a.input)})
+    d = sorted((core.agent_dir(a.name) / "runs").glob("*-dry"))[-1]
+    entry = core.read_json(d / "dry_run.json", {}) or {}
+    print(f"DRY RUN of {a.name}: {entry.get('status')}" + (" (" + entry["error"].strip().splitlines()[-1][:200] + ")" if entry.get("error") else "")
+          + (f", cost ${entry['cost_usd']:.3f}" if isinstance(entry.get("cost_usd"), (int, float)) else ""))
+    notes = d / "dry_run.txt"
+    print("\nwould have done:\n" + ("".join(f"  - {l}\n" for l in notes.read_text(encoding="utf-8").splitlines())
+                                     if notes.exists() else "  nothing\n"))
+    out = d / "output.md"
+    if out.exists():
+        print("--- output ---\n" + out.read_text(encoding="utf-8"))
+    print(f"\nfiles: {d}")
+    sys.exit(code)
+
+
 def cmd_run(a) -> None:
     core.load_agent(a.name)
+    if a.dry_run:
+        if a.bg or a.trigger == "schedule":
+            sys.exit("--dry-run runs in the foreground as a manual run")
+        return _dry_run(a)
+    if a.no_claude:
+        sys.exit("--no-claude only works with --dry-run")
     if a.bg:
         args = ["run", a.name, "--trigger", a.trigger] + (["--input", a.input] if a.input else [])
         core.spawn_agency(*args)
@@ -447,6 +476,8 @@ def cmd_status(a) -> None:
         for r in rows[1:]:
             print(f"{r[0]}: {r[1]}; last {r[5]}; next {r[4]}" + (f"; {r[3]} queued" if r[3] != "-" else ""))
         print(_hub_line())
+        if core.auth_warning():
+            print(f"warning: {core.auth_warning()}")
         return
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for i, r in enumerate(rows):
@@ -456,6 +487,8 @@ def cmd_status(a) -> None:
     print("\n" + _hub_line())
     if RECONCILE not in tasks:
         print("warning: login job missing; run `setup`")
+    if core.auth_warning():
+        print(f"warning: {core.auth_warning()}")
 
 
 def cmd_graph(a) -> None:
@@ -654,13 +687,15 @@ def cmd_auth(a) -> None:
             value = getpass.getpass("paste it (hidden): ").strip()
         if not value:
             sys.exit("nothing entered")
-        auth = {"oauth_token": value} if a.action == "set-token" else {"api_key": value}
+        auth = ({"oauth_token": value, "set": core.iso(core.now())} if a.action == "set-token"
+                else {"api_key": value})
         core.write_json(path, auth)
         if not core.IS_WIN:
             path.chmod(0o600)
         print(f"saved; unattended runs will use this {'token' if a.action == 'set-token' else 'API key'}")
     elif a.action == "clear":
         path.unlink(missing_ok=True)
+        core.auth_state_path().unlink(missing_ok=True)
         print("cleared; runs fall back to the normal Claude login, which can expire")
     else:
         kind = "long-lived token" if auth.get("oauth_token") else "API key" if auth.get("api_key") else None
@@ -684,6 +719,8 @@ def cmd_doctor(a) -> None:
     auth = core.auth()
     line(bool(auth), "unattended auth: " + ("configured" if auth else
          "none; normal login can expire (claude setup-token, then auth set-token)"), warn=True)
+    warn = core.auth_warning()
+    line(not warn, f"Claude login: {warn or 'no failures since the last successful run'}")
     line((core.ENGINE / "agency.py").exists(), f"engine installed in {core.ENGINE}")
     tasks = task_info()
     line(RECONCILE in tasks, "login job registered")
@@ -698,6 +735,10 @@ def cmd_doctor(a) -> None:
         line(not errs and reg, f"agent {n}: " + ("scheduled job registered" if n in tasks else
              "paused" if not cfg["enabled"] else "event-driven" if not sched else "schedule NOT registered")
              + ("; " + "; ".join(errs) if errs else ""))
+        if cfg.get("max_daily_usd") is not None:
+            spent = core.spent_today(n)
+            line(spent < cfg["max_daily_usd"], f"  spent today ${spent:.2f} of ${cfg['max_daily_usd']:g}",
+                 warn=True)
         words = core.word_count(core.read_memory(n))
         if words > cfg["memory_max_words"]:
             line(False, f"  memory {words}/{cfg['memory_max_words']} words")
@@ -762,6 +803,7 @@ def main() -> None:
         p.add_argument("--all", action="store_true")
     p = sub.add_parser("run"); p.add_argument("name"); p.add_argument("--bg", action="store_true")
     p.add_argument("--input"); p.add_argument("--trigger", default="manual", choices=["manual", "schedule"])
+    p.add_argument("--dry-run", action="store_true"); p.add_argument("--no-claude", action="store_true")
     p = sub.add_parser("ping"); p.add_argument("name"); p.add_argument("--payload", required=True)
     p.add_argument("--from", dest="source"); p.add_argument("--each", action="store_true",
                                                              help="a JSON list starts one run per element")
