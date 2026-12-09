@@ -1,4 +1,4 @@
-# agent-maker
+# agency
 
 A Claude Code plugin for building agents that live on your computer. Each agent is
 
@@ -33,7 +33,7 @@ Examples:
 |---|---|---|
 | Claude Code | installed and logged in | same |
 | Python | 3.9+ as `python` (python.org or Miniconda) | 3.9+ as `python3` (Xcode CLT or Homebrew) |
-| Optional | `websocket-client` for two-way Slack/Discord, `google-api-python-client google-auth` for Google, and `cloudflared` for a public webhook URL. `/agent-maker deps` installs the Python packages. | same |
+| Optional | `websocket-client` for two-way Slack/Discord, `google-api-python-client google-auth` for Google, and `cloudflared` for a public webhook URL. `/agency deps` installs the Python packages. | same |
 
 Agent runs that use Claude are billed to **your own** Claude subscription or API key.
 
@@ -42,44 +42,44 @@ Agent runs that use Claude are billed to **your own** Claude subscription or API
 In Claude Code:
 
 ```
-/plugin marketplace add GITHUB_USER/agent-maker
-/plugin install agent-maker@agent-maker
+/plugin marketplace add GITHUB_USER/agency
+/plugin install agency@agency
 ```
 
 Run `/reload-plugins` (or restart Claude Code), then:
 
 ```
-/agent-maker setup
+/agency setup
 ```
 
-Setup installs the engine in `~/.agentskill` and registers a login job. It also starts the **hub**, a small background process that listens for messages, files and webhooks.
+Setup installs the engine in `~/.agency` and registers a login job. It also starts the **hub**, a small background process that listens for messages, files and webhooks.
 
 **Make unattended runs reliable.** A normal Claude login can expire, and every unattended run would then fail. Run these in a terminal:
 
 ```
 claude setup-token                                       # prints a long-lived token (Claude subscription)
-python ~/.agentskill/engine/agentctl.py auth set-token   # Windows; macOS: python3 ...  (input is hidden)
+python ~/.agency/engine/agency.py auth set-token   # Windows; macOS: python3 ...  (input is hidden)
 ```
 
 If you use an API key instead, run `auth set-api-key`.
 
-> If `/agent-maker` is not recognized, use the full name `/agent-maker:agent-maker`.
+> If `/agency` is not recognized, use the full name `/agency:agency`.
 
 ### Update
 
 ```
-claude plugin marketplace update agent-maker
-claude plugin update agent-maker@agent-maker
+claude plugin marketplace update agency
+claude plugin update agency@agency
 ```
 
-Then run `/agent-maker setup` again. Your agents, memories and channels in `~/.agentskill` are not touched.
+Then run `/agency setup` again. Your agents, memories and channels in `~/.agency` are not touched.
 
 ## Usage
 
 Describe what you want:
 
 ```
-/agent-maker every weekday at 8:00 check these feeds: <urls>. Log every new story, and send me the
+/agency every weekday at 8:00 check these feeds: <urls>. Log every new story, and send me the
              5 best on Telegram so I can pick which ones go to a script-writing agent.
              Inevitable. Here's the bot token: ...
 ```
@@ -88,21 +88,21 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 
 | Command | What it does |
 |---|---|
-| `/agent-maker` or `status` | Panel: every agent's state (RUNNING, ready, paused), triggers, queue, next and last run, outputs, and the hub |
-| `/agent-maker graph` | How agents, channels, inputs and outputs connect |
-| `/agent-maker run <name> [input]` | Run now, optionally with an input payload |
-| `/agent-maker kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
-| `/agent-maker pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
-| `/agent-maker queue <name> [--clear]` | Show or drop waiting events |
-| `/agent-maker logs <name>` / `output <name>` / `memory <name>` | Run history, latest result, what it remembers |
-| `/agent-maker edit <name> <change>` | Change triggers, inputs, outputs, prompt, schedule, and so on |
-| `/agent-maker remove <name>` | Unregister it (asks before deleting data) |
-| `/agent-maker webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
-| `/agent-maker doctor` | Health check |
+| `/agency` or `status` | Panel: every agent's state (RUNNING, ready, paused), triggers, queue, next and last run, outputs, and the hub |
+| `/agency graph` | How agents, channels, inputs and outputs connect |
+| `/agency run <name> [input]` | Run now, optionally with an input payload |
+| `/agency kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
+| `/agency pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
+| `/agency queue <name> [--clear]` | Show or drop waiting events |
+| `/agency logs <name>` / `output <name>` / `memory <name>` | Run history, latest result, what it remembers |
+| `/agency edit <name> <change>` | Change triggers, inputs, outputs, prompt, schedule, and so on |
+| `/agency remove <name>` | Unregister it (asks before deleting data) |
+| `/agency webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
+| `/agency doctor` | Health check |
 
 To stop everything: `kill --all`, then `pause --all`. In an agent's chat you can send `/status`, `/run`, `/stop`, `/pause`, `/resume` and `/help`.
 
-You can run the same commands from a terminal: `python ~/.agentskill/engine/agentctl.py status` (`python3` on macOS).
+You can run the same commands from a terminal: `python ~/.agency/engine/agency.py status` (`python3` on macOS).
 
 ## Channels
 
@@ -116,12 +116,12 @@ Each agent normally gets its own bot or channel. Claude asks for the credentials
 | Discord | yes (webhook or bot) | yes (gateway) | Two-way needs a bot with the Message Content intent |
 | WhatsApp | yes (Cloud API) | no | A Meta app, a permanent token and the phone number ID. Plain text is only delivered within 24h of your last message; otherwise it needs a template. |
 
-Tokens are stored only in `~/.agentskill/config/` on your computer. Agents only accept chat messages from you: your Telegram chat, your email address, or your Slack/Discord user ID.
+Tokens are stored only in `~/.agency/config/` on your computer. Agents only accept chat messages from you: your Telegram chat, your email address, or your Slack/Discord user ID.
 
 ## How it works
 
 ```
-~/.agentskill/
+~/.agency/
   engine/              stable copy of the engine used by the OS jobs and the hub
   agents/<name>/       agent.json, memory.md, script.py, runs.jsonl, threads/, data/ (logs), runs/<time>/
   queue/<name>/        waiting events (one JSON file each)
@@ -130,7 +130,7 @@ Tokens are stored only in `~/.agentskill/config/` on your computer. Agents only 
   logs/engine.log
 ```
 
-- **Schedule triggers** are real OS jobs: Task Scheduler tasks in `\AgentSkill\`, or LaunchAgents `com.agentskill.<name>`. They fire even if the hub isn't running.
+- **Schedule triggers** are real OS jobs: Task Scheduler tasks in `\Agency\`, or LaunchAgents `com.agency.<name>`. They fire even if the hub isn't running.
 - **The hub** starts at login. On macOS, launchd keeps it alive. It runs the message listeners, the folder watcher and the webhook server on `127.0.0.1:8787`, starts agents with queued events, and logs missed runs after sleep. It restarts itself when the config or the engine changes.
 - **A run** takes one event: the engine gathers the inputs, runs the script, then, only if needed, runs `claude -p` with the agent's tool allowlist (`--permission-mode dontAsk`) and a built-in MCP server (messaging, memory, emitting items, pinging agents, proposals). Then it dispatches the outputs. Each run's event, inputs, prompt and output are saved in `runs/<time>/`.
 
@@ -144,8 +144,8 @@ Tokens are stored only in `~/.agentskill/config/` on your computer. Agents only 
 ## Uninstall
 
 ```
-/agent-maker teardown                       # stops all runs and the hub, removes every OS job
-claude plugin uninstall agent-maker@agent-maker
+/agency teardown                       # stops all runs and the hub, removes every OS job
+claude plugin uninstall agency@agency
 ```
 
-Your agents and settings stay in `~/.agentskill`. Delete that folder to remove everything, or run `/agent-maker setup` to bring it all back.
+Your agents and settings stay in `~/.agency`. Delete that folder to remove everything, or run `/agency setup` to bring it all back.

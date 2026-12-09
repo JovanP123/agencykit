@@ -1,11 +1,11 @@
-"""macOS launchd backend. Each agent is a LaunchAgent: ~/Library/LaunchAgents/com.agentskill.<name>.plist
+"""macOS launchd backend. Each agent is a LaunchAgent: ~/Library/LaunchAgents/com.agency.<name>.plist
 
 - StartCalendarInterval entries come from the schedule (local time).
 - launchd starts a calendar job missed while the Mac was asleep once on wake; the runner then
   decides: inevitable agents run as a catch-up, the others log it as missed and do not run.
-- Jobs missed while the Mac was powered off are not started by launchd. com.agentskill.login runs
-  `agentctl login` at login (startup triggers, catch-up runs for inevitable agents).
-- com.agentskill.hub keeps the hub running (KeepAlive): message listeners, folder watcher, webhook.
+- Jobs missed while the Mac was powered off are not started by launchd. com.agency.login runs
+  `agency login` at login (startup triggers, catch-up runs for inevitable agents).
+- com.agency.hub keeps the hub running (KeepAlive): message listeners, folder watcher, webhook.
 - A paused (disabled) agent has its plist removed and unloaded; agent.json keeps the config.
 - wake_to_run is not supported on macOS (waking the Mac needs `sudo pmset`).
 """
@@ -27,7 +27,7 @@ WEEKDAY = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
 
 
 def _label(name: str) -> str:
-    return f"com.agentskill.{name.lstrip('_')}"
+    return f"com.agency.{name.lstrip('_')}"
 
 
 def _plist_path(name: str) -> Path:
@@ -75,9 +75,9 @@ def _base(name: str, args: list[str]) -> dict:
     log = str(core.LOGS / f"launchd-{name}.log")
     return {
         "Label": _label(name),
-        "ProgramArguments": [s["python_path"], str(core.ENGINE / "agentctl.py"), *args],
+        "ProgramArguments": [s["python_path"], str(core.ENGINE / "agency.py"), *args],
         "WorkingDirectory": str(core.ENGINE),
-        "EnvironmentVariables": {"PATH": s.get("path_env", "/usr/bin:/bin"), "AGENTSKILL_HOME": str(core.HOME)},
+        "EnvironmentVariables": {"PATH": s.get("path_env", "/usr/bin:/bin"), "AGENCY_HOME": str(core.HOME)},
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }

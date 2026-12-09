@@ -21,7 +21,7 @@ from email.header import decode_header, make_header
 
 import core
 
-UA = "AgentSkill/2.0"
+UA = "Agency/2.0"
 OFFSETS = core.HOME / "listeners.json"
 _offset_lock = threading.Lock()
 
@@ -145,7 +145,7 @@ def _websocket():
         import websocket  # websocket-client
         return websocket
     except ImportError:
-        raise RuntimeError("missing package: run `agentctl deps` (pip install websocket-client)")
+        raise RuntimeError("missing package: run `agency deps` (pip install websocket-client)")
 
 
 class SlackListener(Listener):
@@ -209,8 +209,8 @@ class DiscordListener(Listener):
                         return
             threading.Thread(target=beat, daemon=True).start()
             ws.send(json.dumps({"op": 2, "d": {"token": self.cfg["bot_token"], "intents": self.INTENTS,
-                                               "properties": {"os": "agent-maker", "browser": "agent-maker",
-                                                              "device": "agent-maker"}}}))
+                                               "properties": {"os": "agency", "browser": "agency",
+                                                              "device": "agency"}}}))
             allowed = set(str(u) for u in self.cfg.get("allowed_user_ids") or [])
             self.status = "listening"
             while not self.stop.is_set():

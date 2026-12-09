@@ -156,12 +156,12 @@ def _run_script(cfg: dict, s: dict, env: dict, run_dir: Path) -> tuple[str, dict
 def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, prompt: str) -> dict:
     claude = s.get("claude_path")
     if not claude:
-        raise RuntimeError("claude CLI not found; run `agentctl doctor`")
+        raise RuntimeError("claude CLI not found; run `agency doctor`")
     mcp = {"mcpServers": {
         "agentkit": {
             "command": s["python_path"],
             "args": [str(core.ENGINE / "mcp_server.py"), "--agent", cfg["name"], "--run-dir", str(run_dir)],
-            "env": {"AGENTSKILL_HOME": str(core.HOME)},
+            "env": {"AGENCY_HOME": str(core.HOME)},
         },
         **cfg["mcp_servers"],
     }}
@@ -302,7 +302,7 @@ def _execute(name: str, event: dict) -> int:
         core.write_json(run_dir / "inputs.json", inputs)
         env = {
             **os.environ,
-            "AGENTSKILL_HOME": str(core.HOME), "AGENT_NAME": name, "AGENT_DIR": str(core.agent_dir(name)),
+            "AGENCY_HOME": str(core.HOME), "AGENT_NAME": name, "AGENT_DIR": str(core.agent_dir(name)),
             "RUN_DIR": str(run_dir), "MISSED_RUNS": str(info["missed_runs"]), "TRIGGER": info["trigger"],
             "PYTHONPATH": str(core.ENGINE) + os.pathsep + os.environ.get("PYTHONPATH", ""),
             "PYTHONIOENCODING": "utf-8",

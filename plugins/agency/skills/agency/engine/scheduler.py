@@ -17,4 +17,4 @@ elif sys.platform == "darwin":
     from scheduler_mac import *  # noqa: F401,F403
     from scheduler_mac import RECONCILE  # noqa: F401
 else:
-    raise SystemExit("agent-maker supports Windows and macOS only")
+    raise SystemExit("agency supports Windows and macOS only")

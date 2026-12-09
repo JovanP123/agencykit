@@ -1,11 +1,11 @@
 {
-  "name": "agent-maker",
-  "version": "2.0.0",
+  "name": "agency",
+  "version": "2.1.0",
   "description": "Agents that live on your computer: triggers (schedule, other agents, chat messages, files, login, webhooks) -> inputs -> script + Claude -> outputs (Telegram, WhatsApp, email, Slack, Discord, other agents, folders, logs, Google Sheets/Docs). OS-level jobs on Windows and macOS, refined memory, human-in-the-loop approvals.",
   "author": {
     "name": "GITHUB_USER"
   },
-  "repository": "https://github.com/GITHUB_USER/agent-maker",
+  "repository": "https://github.com/GITHUB_USER/agency",
   "keywords": [
     "scheduler",
     "cron",

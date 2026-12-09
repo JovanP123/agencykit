@@ -12,13 +12,13 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
-# Per-user data folder. The engine is copied here by `agentctl setup`, so scheduled jobs keep a
+# Per-user data folder. The engine is copied here by `agency setup`, so scheduled jobs keep a
 # stable path even when the plugin is updated or moved.
-HOME = Path(os.environ.get("AGENTSKILL_HOME") or Path.home() / ".agentskill")
+HOME = Path(os.environ.get("AGENCY_HOME") or Path.home() / ".agency")
 ENGINE = HOME / "engine"
 SOURCE_ENGINE = Path(__file__).resolve().parent  # where this code is running from
 AGENTS = HOME / "agents"
@@ -31,7 +31,7 @@ HUB_STATE = HOME / "hub.json"
 SHARED_MEMORY = SHARED / "memory.md"
 SHARED_MEMORY_MAX_WORDS = 600
 GRACE_MINUTES = 15  # a scheduled run starting later than this counts as a catch-up
-TASK_FOLDER = "AgentSkill"
+TASK_FOLDER = "Agency"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -518,8 +518,8 @@ class FileLock:
 
 # ---------------------------------------------------------------- spawning
 
-def spawn_agentctl(*args: str) -> None:
-    """Start `agentctl <args>` detached, without a window."""
+def spawn_agency(*args: str) -> None:
+    """Start `agency <args>` detached, without a window."""
     import subprocess
     st = settings()
     kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
@@ -530,7 +530,7 @@ def spawn_agentctl(*args: str) -> None:
     else:
         kw["start_new_session"] = True
         py = st["python_path"]
-    subprocess.Popen([py, str(ENGINE / "agentctl.py"), *args], **kw)
+    subprocess.Popen([py, str(ENGINE / "agency.py"), *args], **kw)
 
 
 # ---------------------------------------------------------------- event queue
@@ -563,7 +563,7 @@ def kick(name: str) -> None:
     except SystemExit:
         return
     if cfg["enabled"] and queue_files(name) and not running_pid(name):
-        spawn_agentctl("drain", name)
+        spawn_agency("drain", name)
 
 
 def ping_agent(source: str, target: str, payload, batch: str = "item", chain: list | None = None,

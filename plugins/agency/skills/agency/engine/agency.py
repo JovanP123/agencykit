@@ -1,6 +1,6 @@
-"""agent-maker control CLI (Windows and macOS).
+"""agency control CLI (Windows and macOS).
 
-  setup                               install/refresh the engine in ~/.agentskill, the login job and the hub
+  setup                               install/refresh the engine in ~/.agency, the login job and the hub
   status [--plain]                    panel: agents, running now?, triggers, queue, next/last run, outputs
   graph                               how agents, channels and outputs are wired together
   new <name> [--script py|ps1|js|sh]  scaffold an agent folder
@@ -20,7 +20,7 @@
   deps                                pip-install optional packages the agents need
   auth set-token | set-api-key | status | clear   credentials for unattended runs (hidden prompt)
   doctor                              health check
-  teardown                            stop everything and remove all OS jobs (keeps ~/.agentskill data)
+  teardown                            stop everything and remove all OS jobs (keeps ~/.agency data)
   hub | login | drain <name> | reconcile          (used by the OS jobs)
 """
 from __future__ import annotations
@@ -79,7 +79,7 @@ OPTIONAL_DEPS = {"websocket": "websocket-client", "googleapiclient": "google-api
 # ---------------------------------------------------------------- engine install
 
 def sync_engine() -> bool:
-    """Copy this engine into ~/.agentskill/engine when running from elsewhere (the plugin).
+    """Copy this engine into ~/.agency/engine when running from elsewhere (the plugin).
     OS jobs point at that stable copy. Returns True if files changed."""
     if core.ENGINE.exists() and core.SOURCE_ENGINE == core.ENGINE.resolve():
         return False  # already running from the installed copy
@@ -153,13 +153,13 @@ def cmd_setup(a) -> None:
         if not core.validate_agent(cfg):
             install_agent(cfg)
     _restart_hub()
-    print(f"agent-maker {core.VERSION} ready in {core.HOME}{' (engine updated)' if changed else ''}")
+    print(f"agency {core.VERSION} ready in {core.HOME}{' (engine updated)' if changed else ''}")
     print(f"claude: {s.get('claude_path') or 'NOT FOUND - install Claude Code and log in'}")
     print(f"python: {s['python_path']}")
     print("hub:    started (listens for messages, files and webhooks; starts queued agents)")
     if not core.read_json(core.CONFIG / "auth.json"):
         print("auth:   none yet. Your normal Claude login can expire, and unattended runs would then fail.\n"
-              "        Fix: run `claude setup-token` in a terminal, then `agentctl auth set-token`.")
+              "        Fix: run `claude setup-token` in a terminal, then `agency auth set-token`.")
 
 
 # ---------------------------------------------------------------- agents
@@ -265,7 +265,7 @@ def cmd_run(a) -> None:
     core.load_agent(a.name)
     if a.bg:
         args = ["run", a.name, "--trigger", a.trigger] + (["--input", a.input] if a.input else [])
-        core.spawn_agentctl(*args)
+        core.spawn_agency(*args)
         print(f"{a.name} started in the background; see `status` and `logs {a.name}`")
         return
     import runner
@@ -478,7 +478,7 @@ def cmd_channels(a) -> None:
         if not chans:
             print(f"no channels; add with `channels add` or edit {path}")
     elif a.action == "test":
-        notify.send(a.arg, "Test message from agent-maker.", subject="[agent-maker] test")
+        notify.send(a.arg, "Test message from agency.", subject="[agency] test")
         print(f"sent to {a.arg}")
     elif a.action == "add":
         if not a.type:
@@ -624,7 +624,7 @@ def cmd_doctor(a) -> None:
     auth = core.read_json(core.CONFIG / "auth.json", {}) or {}
     line(bool(auth), "unattended auth: " + ("configured" if auth else
          "none; normal login can expire (claude setup-token, then auth set-token)"), warn=True)
-    line((core.ENGINE / "agentctl.py").exists(), f"engine installed in {core.ENGINE}")
+    line((core.ENGINE / "agency.py").exists(), f"engine installed in {core.ENGINE}")
     tasks = task_info()
     line(RECONCILE in tasks, "login job registered")
     line(bool(core.hub_pid()), _hub_line())
@@ -666,7 +666,7 @@ def cmd_teardown(a) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="agentctl")
+    ap = argparse.ArgumentParser(prog="agency")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup")
     p = sub.add_parser("status", aliases=["list", "ls"]); p.add_argument("--plain", action="store_true")
@@ -720,7 +720,7 @@ def main() -> None:
     except SystemExit:
         raise
     except Exception:
-        core.log_exception(f"agentctl {' '.join(sys.argv[1:])}")
+        core.log_exception(f"agency {' '.join(sys.argv[1:])}")
         raise
 
 

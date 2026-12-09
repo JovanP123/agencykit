@@ -33,7 +33,7 @@ from email.message import EmailMessage
 
 from core import CONFIG, read_json
 
-UA = "AgentSkill/1.0"
+UA = "Agency/1.0"
 
 
 def load_channels() -> dict:

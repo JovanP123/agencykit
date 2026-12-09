@@ -45,7 +45,7 @@ def _agents() -> list[dict]:
 
 def _ctl(*args: str) -> str:
     s = core.settings()
-    p = subprocess.run([s["python_path"], str(core.ENGINE / "agentctl.py"), *args], capture_output=True,
+    p = subprocess.run([s["python_path"], str(core.ENGINE / "agency.py"), *args], capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=120,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return (p.stdout + p.stderr).strip() or "done"
@@ -282,7 +282,7 @@ def main() -> int:
                 if a["enabled"] and core.queue_files(a["name"]) and not core.running_pid(a["name"]) \
                         and now - last_kick.get(a["name"], 0) > 10:
                     last_kick[a["name"]] = now
-                    core.spawn_agentctl("drain", a["name"])
+                    core.spawn_agency("drain", a["name"])
             if n % 5 == 0:
                 _write_status()
                 if _fingerprint() != fp:
@@ -305,7 +305,7 @@ def _restart(lock, tunnel) -> int:
     lock.release()
     core.HUB_STATE.unlink(missing_ok=True)
     if core.IS_WIN:
-        core.spawn_agentctl("hub")
+        core.spawn_agency("hub")
     # macOS: launchd's KeepAlive starts the hub again
     return 0
 

@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 *.tmp
 .DS_Store
-# user data lives in ~/.agentskill, never in this repo
+# user data lives in ~/.agency, never in this repo
 channels.json
 settings.json
 auth.json

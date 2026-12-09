@@ -1,11 +1,11 @@
 ---
-name: agent-maker
+name: agency
 description: Create and manage agents that run on this computer as OS-level jobs (Windows Task Scheduler or macOS launchd) plus an always-on hub. Each agent has triggers (schedule, another agent's ping, a chat message, a new file, login, webhook), inputs (URLs, RSS, folders, other agents' logs, Google Sheets) and outputs (Telegram/WhatsApp/email/Slack/Discord, other agents, folders, logs, Sheets/Docs), with refined memory and human-in-the-loop approvals. Use when the user wants to make, wire, schedule, edit, list, run, stop, pause, resume or delete an agent or automated pipeline ("make an agent that every Monday at 9...", "when news-scraper finds something, wake script-maker", "what agents are running", "kill my news agent").
 argument-hint: "[status|graph|run|kill|pause|resume|queue|logs|output|memory|remove|doctor|setup] [name|--all]  or describe a new agent"
-allowed-tools: Bash(python "${CLAUDE_SKILL_DIR}/engine/agentctl.py" *) Bash(python3 "${CLAUDE_SKILL_DIR}/engine/agentctl.py" *)
+allowed-tools: Bash(python "${CLAUDE_SKILL_DIR}/engine/agency.py" *) Bash(python3 "${CLAUDE_SKILL_DIR}/engine/agency.py" *)
 ---
 
-# Agent Maker
+# Agency
 
 An agent is **triggers, then inputs, then the agent, then outputs**, and each part can be a list. Agents run on this computer even when Claude Code is closed. Each agent scripts what can be scripted and uses Claude (`claude -p`, headless) only for judgment. Agents keep a refined memory and can talk with the user.
 
@@ -13,17 +13,17 @@ An agent is **triggers, then inputs, then the agent, then outputs**, and each pa
 
 `CTL` stands for the full command:
 
-- Windows: `python "${CLAUDE_SKILL_DIR}/engine/agentctl.py"`
-- macOS: `python3 "${CLAUDE_SKILL_DIR}/engine/agentctl.py"`
+- Windows: `python "${CLAUDE_SKILL_DIR}/engine/agency.py"`
+- macOS: `python3 "${CLAUDE_SKILL_DIR}/engine/agency.py"`
 
-Each call copies the engine to `~/.agentskill/engine`. The OS jobs use that copy.
+Each call copies the engine to `~/.agency/engine`. The OS jobs use that copy.
 
-**First use on a computer:** if `~/.agentskill/engine` does not exist, run `CTL setup` first. If setup says claude was not found, tell the user to install Claude Code and log in.
+**First use on a computer:** if `~/.agency/engine` does not exist, run `CTL setup` first. If setup says claude was not found, tell the user to install Claude Code and log in.
 
 **Unattended login:** a normal Claude login can expire, and every unattended run then fails. When `CTL auth status` shows no token, tell the user to run these two commands in their own terminal, not this chat, so the token never enters the conversation:
 
 1. `claude setup-token`
-2. `python ~/.agentskill/engine/agentctl.py auth set-token` (`python3` on macOS). This asks for the token without showing it.
+2. `python ~/.agency/engine/agency.py auth set-token` (`python3` on macOS). This asks for the token without showing it.
 
 API-key users run `auth set-api-key` instead. Bring this up once, not on every command.
 
@@ -76,7 +76,7 @@ triggers ──> [inputs gathered] ──> script (deterministic) ──> Claude
 | `startup` | none | once per login |
 | `webhook` | none | `POST http://127.0.0.1:8787/hook/<agent>` with its token. `CTL webhook <name>` shows the token. An optional public URL comes from `CTL tunnel on`. |
 
-Every trigger becomes an **event** in `~/.agentskill/queue/<agent>/`, so nothing is lost on reboot. One run handles one event, in order. The event's `payload` is the run's main input.
+Every trigger becomes an **event** in `~/.agency/queue/<agent>/`, so nothing is lost on reboot. One run handles one event, in order. The event's `payload` is the run's main input.
 
 **Inputs** are fetched by the engine before each run. They are named, and scripts read them with `ak.inputs()`. Claude sees them in its prompt.
 
@@ -148,7 +148,7 @@ Python scripts work on both systems. `.ps1` and `.cmd` work on Windows only, `.s
 
 ### 3. Write the files
 
-Run `CTL new <name> [--script py]` for each agent. Names are lowercase letters, digits and dashes; `hub`, `login` and `reconcile` are reserved. Then edit `~/.agentskill/agents/<name>/agent.json`. Here is an example pair, not to be created unless asked:
+Run `CTL new <name> [--script py]` for each agent. Names are lowercase letters, digits and dashes; `hub`, `login` and `reconcile` are reserved. Then edit `~/.agency/agents/<name>/agent.json`. Here is an example pair, not to be created unless asked:
 
 ```json
 {
@@ -210,7 +210,7 @@ Agents woken by email or a webhook can be reached by outsiders: email senders ca
 
 ## Channels
 
-Secrets live only in `~/.agentskill/config/`. Never echo them. Name channels `<agent>-<type>` and always run `CTL channels test <channel>`.
+Secrets live only in `~/.agency/config/`. Never echo them. Name channels `<agent>-<type>` and always run `CTL channels test <channel>`.
 
 - **Telegram (two-way)**: the user gives the bot token from @BotFather.
   1. Run `CTL channels telegram-chat-id <token>`.
@@ -237,7 +237,7 @@ Secrets live only in `~/.agentskill/config/`. Never echo them. Name channels `<a
 
 ## How it runs
 
-- **Schedule triggers** are OS jobs: Task Scheduler `\AgentSkill\<name>` on Windows, or a LaunchAgent `com.agentskill.<name>` on macOS. Inevitable agents catch up once after downtime (`MISSED_RUNS=n`). A non-inevitable agent whose run is late logs it as missed.
-- **The hub** handles everything else. It starts at login: from the `\AgentSkill\_login` task on Windows, and from `com.agentskill.login` plus the KeepAlive job `com.agentskill.hub` on macOS. It runs the message listeners, the folder watcher and the webhook server, starts agents with queued events, and logs missed runs after sleep. `CTL status` shows whether it is running.
+- **Schedule triggers** are OS jobs: Task Scheduler `\Agency\<name>` on Windows, or a LaunchAgent `com.agency.<name>` on macOS. Inevitable agents catch up once after downtime (`MISSED_RUNS=n`). A non-inevitable agent whose run is late logs it as missed.
+- **The hub** handles everything else. It starts at login: from the `\Agency\_login` task on Windows, and from `com.agency.login` plus the KeepAlive job `com.agency.hub` on macOS. It runs the message listeners, the folder watcher and the webhook server, starts agents with queued events, and logs missed runs after sleep. `CTL status` shows whether it is running.
 - Runs use `--setting-sources project,local`, so the user's own hooks and plugins do not affect them.
 - Each run's files are in `agents/<name>/runs/<time>/`: `event.json`, `inputs.json`, `prompt.md`, `output.md` and `items.jsonl`.

@@ -1,9 +1,9 @@
-"""Windows Task Scheduler backend (see scheduler.py for the interface). Each agent is one task in the \\AgentSkill\\ folder.
+"""Windows Task Scheduler backend (see scheduler.py for the interface). Each agent is one task in the \\Agency\\ folder.
 
 - Calendar triggers come from the agent's schedule (daily or chosen weekdays, local time).
 - Inevitable agents get StartWhenAvailable: if the PC was off or asleep at the scheduled
   time, Windows starts the task as soon as it can after boot/logon/wake.
-- A \\AgentSkill\\_login task runs `agentctl login` at logon: startup triggers, missed-run
+- A \\Agency\\_login task runs `agency login` at logon: startup triggers, missed-run
   bookkeeping, and it starts the hub (which also handles wake from sleep).
 """
 from __future__ import annotations
@@ -106,9 +106,9 @@ def install_agent(cfg: dict) -> None:
     if not sched:  # no clock trigger: the hub and the queue handle this agent
         uninstall(cfg["name"])
         return
-    ctl = core.ENGINE / "agentctl.py"
+    ctl = core.ENGINE / "agency.py"
     xml = _xml(
-        f"AgentSkill agent '{cfg['name']}': {cfg['description']}",
+        f"Agency agent '{cfg['name']}': {cfg['description']}",
         _calendar_triggers(sched),
         f'"{ctl}" run {cfg["name"]} --trigger schedule',
         enabled=cfg["enabled"],
@@ -124,14 +124,14 @@ def install_reconcile() -> None:
     for old in OLD_JOBS:
         uninstall(old)
     triggers = f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(_user())}</UserId><Delay>PT30S</Delay></LogonTrigger>"
-    xml = _xml("AgentSkill: at login run startup triggers, log missed runs, start the hub", triggers,
-               f'"{core.ENGINE / "agentctl.py"}" login',
+    xml = _xml("Agency: at login run startup triggers, log missed runs, start the hub", triggers,
+               f'"{core.ENGINE / "agency.py"}" login',
                enabled=True, start_when_available=False, wake=False, limit_minutes=10)
     _register(task_path(RECONCILE), xml)
 
 
 def start_hub() -> None:
-    core.spawn_agentctl("hub")
+    core.spawn_agency("hub")
 
 
 def uninstall(name: str) -> bool:
@@ -151,7 +151,7 @@ def set_enabled(cfg: dict) -> None:
 
 
 def task_info() -> dict[str, dict]:
-    """Registered tasks in \\AgentSkill\\ with state and next run time."""
+    """Registered tasks in \\Agency\\ with state and next run time."""
     ps = (
         f"Get-ScheduledTask -TaskPath '\\{core.TASK_FOLDER}\\' -ErrorAction SilentlyContinue | ForEach-Object {{ "
         "$i = $_ | Get-ScheduledTaskInfo; [pscustomobject]@{ name=$_.TaskName; state=[string]$_.State; "

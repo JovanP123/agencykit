@@ -1,8 +1,8 @@
 """Google Sheets/Docs through a service account.
 
-Setup: `agentctl google set-key <key.json>` copies the key to config/google-service-account.json.
+Setup: `agency google set-key <key.json>` copies the key to config/google-service-account.json.
 Share each Sheet/Doc with the service account's client_email (Editor). Needs:
-    pip install google-api-python-client google-auth     (or: agentctl deps)
+    pip install google-api-python-client google-auth     (or: agency deps)
 """
 from __future__ import annotations
 
@@ -14,12 +14,12 @@ SCOPES = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapi
 
 def _service(api: str, version: str):
     if not KEY.exists():
-        raise RuntimeError("no Google key: run `agentctl google set-key <service-account.json>`")
+        raise RuntimeError("no Google key: run `agency google set-key <service-account.json>`")
     try:
         from google.oauth2 import service_account
         from googleapiclient.discovery import build
     except ImportError:
-        raise RuntimeError("missing packages: run `agentctl deps` (google-api-python-client google-auth)")
+        raise RuntimeError("missing packages: run `agency deps` (google-api-python-client google-auth)")
     creds = service_account.Credentials.from_service_account_file(str(KEY), scopes=SCOPES)
     return build(api, version, credentials=creds, cache_discovery=False)
 

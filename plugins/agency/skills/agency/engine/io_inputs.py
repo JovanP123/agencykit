@@ -16,7 +16,7 @@ from pathlib import Path
 import core
 import io_outputs
 
-UA = "Mozilla/5.0 (compatible; AgentSkill/2.0)"
+UA = "Mozilla/5.0 (compatible; Agency/2.0)"
 MAX_BYTES = 400_000
 
 
