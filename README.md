@@ -42,7 +42,7 @@ Agent runs that use Claude are billed to **your own** Claude subscription or API
 In Claude Code:
 
 ```
-/plugin marketplace add JovanP123/agency
+/plugin marketplace add JovanP123/agencykit
 /plugin install agency@agency
 ```
 
@@ -149,3 +149,7 @@ claude plugin uninstall agency@agency
 ```
 
 Your agents and settings stay in `~/.agency`. Delete that folder to remove everything, or run `/agency setup` to bring it all back.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

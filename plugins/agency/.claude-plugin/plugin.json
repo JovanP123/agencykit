@@ -5,12 +5,13 @@
   "author": {
     "name": "JovanP123"
   },
-  "repository": "https://github.com/JovanP123/agency",
+  "repository": "https://github.com/JovanP123/agencykit",
   "keywords": [
     "scheduler",
     "cron",
     "agents",
     "automation",
     "telegram"
-  ]
+  ],
+  "license": "MIT"
 }
