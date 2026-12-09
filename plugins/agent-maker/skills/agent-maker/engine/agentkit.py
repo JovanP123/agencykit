@@ -2,13 +2,18 @@
 
     import agentkit as ak
 
-    data = fetch_something()
-    if nothing_interesting(data):
-        ak.done("Nothing new today.")          # finish, Claude is not called
-    ak.handoff(f"Raw data:\n{data}")           # let Claude handle the rest (hybrid mode)
+    ev = ak.event()                  # what woke the agent: {"type": "agent"|"message"|..., "payload": ...}
+    feed = ak.inputs()["feed"]       # inputs the engine already fetched (rss, url, folder, log, sheet)
+    new = [i for i in feed if interesting(i)]
+    ak.emit(new, to=["log:news"])    # records for outputs (logs, folders, sheets, 'always' agents)
+    if not new:
+        ak.done("")                  # finish, silent, Claude is not called
+    ak.propose("script-maker", new, "Which of these deserve a script?")   # ask the user (approval)
+    ak.trigger("script-maker", new[0])                                     # or ping directly
+    ak.handoff(f"New items:\\n{new}")  # let Claude handle the rest (hybrid mode)
 
 Also: ak.send(text, channel=None), ak.memory(), ak.set_memory(text), ak.shared(), ak.set_shared(text),
-ak.missed_runs(), ak.agent_dir(), ak.config().
+ak.missed_runs(), ak.trigger_type(), ak.agent_dir(), ak.run_dir(), ak.config(), ak.read_log(log, agent=None).
 
 The runner puts the engine folder on PYTHONPATH, so `import agentkit` just works.
 """
@@ -20,7 +25,8 @@ import sys
 from pathlib import Path
 
 import core
-import notify
+import io_outputs
+from mcp_server import Tools
 
 _NAME = os.environ.get("AGENT_NAME", "")
 _RUN_DIR = Path(os.environ.get("RUN_DIR", "."))
@@ -28,6 +34,10 @@ _RUN_DIR = Path(os.environ.get("RUN_DIR", "."))
 
 def config() -> dict:
     return core.load_agent(_NAME)
+
+
+def _tools() -> Tools:
+    return Tools(config(), _RUN_DIR)
 
 
 def agent_dir() -> Path:
@@ -38,11 +48,19 @@ def run_dir() -> Path:
     return _RUN_DIR
 
 
+def event() -> dict:
+    return core.read_json(_RUN_DIR / "event.json", {}) or {}
+
+
+def inputs() -> dict:
+    return core.read_json(_RUN_DIR / "inputs.json", {}) or {}
+
+
 def missed_runs() -> int:
     return int(os.environ.get("MISSED_RUNS", "0"))
 
 
-def trigger() -> str:
+def trigger_type() -> str:
     return os.environ.get("TRIGGER", "manual")
 
 
@@ -63,9 +81,29 @@ def set_shared(text: str) -> None:
 
 
 def send(text: str, channel: str | None = None, subject: str | None = None) -> None:
-    """Send now. Without a channel, sends to every deliver channel of the agent."""
-    for ch in [channel] if channel else config()["deliver"]:
-        notify.send(ch, text, subject)
+    """Send now. Without a channel: to every channel output, or the current chat."""
+    cfg = config()
+    ev = event()
+    targets = [channel] if channel else ([ev["channel"]] if ev.get("type") == "message" else core.result_channels(cfg))
+    for ch in targets:
+        _tools().call("send_message", {"channel": ch, "text": text, "subject": subject})
+
+
+def emit(items: list, to: list[str] | None = None) -> None:
+    _tools().call("emit_items", {"items": items, "to": to})
+
+
+def trigger(agent: str, payload, note: str | None = None) -> None:
+    _tools().call("trigger_agent", {"agent": agent, "payload": payload, "note": note})
+
+
+def propose(agent: str, items: list, question: str) -> None:
+    _tools().call("propose", {"agent": agent, "items": items, "question": question})
+
+
+def read_log(log: str, agent: str | None = None, last: int = 50) -> list[dict]:
+    recs, _ = io_outputs.read_log(agent or _NAME, log, 0, limit=last)
+    return recs
 
 
 def _write_handoff(data: dict) -> None:

@@ -3,7 +3,8 @@
 - Calendar triggers come from the agent's schedule (daily or chosen weekdays, local time).
 - Inevitable agents get StartWhenAvailable: if the PC was off or asleep at the scheduled
   time, Windows starts the task as soon as it can after boot/logon/wake.
-- A \\AgentSkill\\_reconcile task runs at logon and on wake to log missed runs.
+- A \\AgentSkill\\_login task runs `agentctl login` at logon: startup triggers, missed-run
+  bookkeeping, and it starts the hub (which also handles wake from sleep).
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ import core
 DAY_TAGS = {"MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday", "THU": "Thursday",
             "FRI": "Friday", "SAT": "Saturday", "SUN": "Sunday"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-RECONCILE = "_reconcile"
+RECONCILE = "_login"  # the system job that must exist
+OLD_JOBS = ["_reconcile"]
 
 
 def _user() -> str:
@@ -100,10 +102,14 @@ def _register(path: str, xml: str) -> None:
 
 
 def install_agent(cfg: dict) -> None:
+    sched = core.schedule_of(cfg)
+    if not sched:  # no clock trigger: the hub and the queue handle this agent
+        uninstall(cfg["name"])
+        return
     ctl = core.ENGINE / "agentctl.py"
     xml = _xml(
         f"AgentSkill agent '{cfg['name']}': {cfg['description']}",
-        _calendar_triggers(cfg["schedule"]),
+        _calendar_triggers(sched),
         f'"{ctl}" run {cfg["name"]} --trigger schedule',
         enabled=cfg["enabled"],
         start_when_available=cfg["inevitable"],
@@ -114,17 +120,18 @@ def install_agent(cfg: dict) -> None:
 
 
 def install_reconcile() -> None:
-    query = ("<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">"
-             "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]"
-             "</Select></Query></QueryList>")
-    triggers = (
-        f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(_user())}</UserId><Delay>PT1M</Delay></LogonTrigger>"
-        f"<EventTrigger><Enabled>true</Enabled><Subscription>{escape(query)}</Subscription><Delay>PT1M</Delay></EventTrigger>"
-    )
-    xml = _xml("AgentSkill: log runs missed while the PC was off or asleep", triggers,
-               f'"{core.ENGINE / "agentctl.py"}" reconcile',
-               enabled=True, start_when_available=True, wake=False, limit_minutes=10)
+    """Register the login job (startup triggers, missed runs, start the hub)."""
+    for old in OLD_JOBS:
+        uninstall(old)
+    triggers = f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(_user())}</UserId><Delay>PT30S</Delay></LogonTrigger>"
+    xml = _xml("AgentSkill: at login run startup triggers, log missed runs, start the hub", triggers,
+               f'"{core.ENGINE / "agentctl.py"}" login',
+               enabled=True, start_when_available=False, wake=False, limit_minutes=10)
     _register(task_path(RECONCILE), xml)
+
+
+def start_hub() -> None:
+    core.spawn_agentctl("hub")
 
 
 def uninstall(name: str) -> bool:
@@ -134,6 +141,8 @@ def uninstall(name: str) -> bool:
 
 
 def set_enabled(cfg: dict) -> None:
+    if not core.schedule_of(cfg):
+        return
     flag = "/ENABLE" if cfg["enabled"] else "/DISABLE"
     p = subprocess.run(["schtasks", "/Change", "/TN", task_path(cfg["name"]), flag],
                        capture_output=True, text=True, creationflags=NO_WINDOW)

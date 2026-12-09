@@ -1,177 +1,243 @@
 ---
 name: agent-maker
-description: Create and manage scheduled agents that run on this computer as OS-level jobs (Windows Task Scheduler or macOS launchd), with persistent refined memory and messaging (Telegram, WhatsApp, email, Discord, Slack). Use when the user wants to make, schedule, edit, list, run, stop, pause, resume or delete an agent or recurring automated job ("make an agent that every Monday at 9...", "every day at 8 check X and message me", "what agents are running", "kill my news agent").
-argument-hint: "[status|run|kill|pause|resume|logs|memory|remove|doctor|setup] [name|--all]  or describe a new agent"
+description: Create and manage agents that run on this computer as OS-level jobs (Windows Task Scheduler or macOS launchd) plus an always-on hub. Each agent has triggers (schedule, another agent's ping, a chat message, a new file, login, webhook), inputs (URLs, RSS, folders, other agents' logs, Google Sheets) and outputs (Telegram/WhatsApp/email/Slack/Discord, other agents, folders, logs, Sheets/Docs), with refined memory and human-in-the-loop approvals. Use when the user wants to make, wire, schedule, edit, list, run, stop, pause, resume or delete an agent or automated pipeline ("make an agent that every Monday at 9...", "when news-scraper finds something, wake script-maker", "what agents are running", "kill my news agent").
+argument-hint: "[status|graph|run|kill|pause|resume|queue|logs|output|memory|remove|doctor|setup] [name|--all]  or describe a new agent"
 allowed-tools: Bash(python "${CLAUDE_SKILL_DIR}/engine/agentctl.py" *) Bash(python3 "${CLAUDE_SKILL_DIR}/engine/agentctl.py" *)
 ---
 
 # Agent Maker
 
-Agents are scheduled jobs that run on this computer even when Claude Code is closed. Each one does what can be scripted in a script, and uses Claude (`claude -p`, headless) only for the parts that need judgment. Agents keep a refined memory on disk and can send messages.
+An agent is **triggers, then inputs, then the agent, then outputs**, and each part can be a list. Agents run on this computer even when Claude Code is closed. Each agent scripts what can be scripted and uses Claude (`claude -p`, headless) only for judgment. Agents keep a refined memory and can talk with the user.
 
 ## The CLI
 
-`CTL` below stands for the full command:
+`CTL` stands for the full command:
 
 - Windows: `python "${CLAUDE_SKILL_DIR}/engine/agentctl.py"`
 - macOS: `python3 "${CLAUDE_SKILL_DIR}/engine/agentctl.py"`
 
-Each call copies the engine to `~/.agentskill/engine`. The scheduled jobs use that copy, so they keep working when the plugin updates.
+Each call copies the engine to `~/.agentskill/engine`. The OS jobs use that copy.
 
-**First use on a computer:** if `~/.agentskill/engine` does not exist, run `CTL setup` before anything else. If setup says claude was not found, tell the user to install Claude Code and log in.
+**First use on a computer:** if `~/.agentskill/engine` does not exist, run `CTL setup` first. If setup says claude was not found, tell the user to install Claude Code and log in.
 
-**Unattended login:** a normal Claude login can expire. If it does, every scheduled run fails. When `CTL auth status` shows no token, tell the user to run these two commands in their own terminal, not in this chat, so the token never enters the conversation:
+**Unattended login:** a normal Claude login can expire, and every unattended run then fails. When `CTL auth status` shows no token, tell the user to run these two commands in their own terminal, not this chat, so the token never enters the conversation:
 
-1. `claude setup-token`. This prints a long-lived token. It needs a Claude subscription.
-2. `python ~/.agentskill/engine/agentctl.py auth set-token` on Windows, or `python3 ...` on macOS. This asks for the token without showing it.
+1. `claude setup-token`
+2. `python ~/.agentskill/engine/agentctl.py auth set-token` (`python3` on macOS). This asks for the token without showing it.
 
-API-key users run `auth set-api-key` instead. Bring this up once, at setup or at the first agent creation, not on every command.
+API-key users run `auth set-api-key` instead. Bring this up once, not on every command.
 
 ## What the user typed
 
 Arguments: `$ARGUMENTS`
 
-1. **No arguments**: run `CTL status`. Show the table, then list the available commands in one short line.
-2. **First word is a command**: run it right away and show the output as is. Do not interview the user first.
+1. **No arguments**: run `CTL status`, show it, then list the commands in one short line.
+2. **First word is a command**: run it right away and show the output as is.
 
 | Typed | Run |
 |---|---|
 | `status`, `list`, `ls` | `CTL status` |
-| `run <name>` | `CTL run <name> --bg`. Without `--bg` the run blocks; use it only if the user wants to wait for the result. |
-| `kill <name>`, `stop <name>`, `kill --all` | `CTL kill <name>` or `CTL kill --all` |
-| `pause <name>`, `disable <name>`, `pause --all` | `CTL pause ...` |
-| `resume <name>`, `enable <name>`, `resume --all` | `CTL resume ...` |
-| `logs <name> [n]` | `CTL logs <name> -n <n>`. Summarize the result as a short table: time, status, cost, delivered. |
-| `memory <name>`, `memory --shared` | `CTL memory ...` |
-| `output <name>` | Read the newest `~/.agentskill/agents/<name>/runs/*/output.md`. |
-| `remove <name>`, `delete <name>` | Confirm first. Then run `CTL remove <name>`. Add `--delete-data` only if the user says to delete the data too. |
-| `edit <name> ...` | Follow "Editing an agent" below. |
-| `channels ...`, `auth status`, `doctor`, `setup`, `install <name>` | Pass through as typed. |
+| `graph` | `CTL graph`: how agents, channels and outputs connect |
+| `run <name> [input]` | `CTL run <name> --bg`, plus `--input '<json or text>'` if given |
+| `kill <name>`, `stop <name>`, `kill --all` | `CTL kill ...` |
+| `pause <name>`, `pause --all` / `resume <name>`, `resume --all` | `CTL pause ...` / `CTL resume ...` |
+| `queue <name> [--clear]` | `CTL queue ...` |
+| `logs <name> [n]` | `CTL logs <name> -n <n>`. Summarize as a short table: time, trigger, status, cost, delivered. |
+| `output <name>`, `memory <name>`, `memory --shared` | Pass through. |
+| `remove <name>` | Confirm first. Add `--delete-data` only if the user says so. |
+| `edit <name> ...` | Follow "Editing an agent". |
+| `channels ...`, `webhook <name>`, `tunnel ...`, `google ...`, `deps`, `auth status`, `doctor`, `setup`, `install <name>` | Pass through. |
+| `teardown` | Confirm first. It stops everything and removes all OS jobs, but keeps the data. |
 
-3. **Anything else**: the user is describing a new agent. Follow "Creating an agent".
+3. **Anything else**: the user is describing a new agent, or a pipeline of several. Follow "Creating agents".
 
-`kill` stops a run in progress, including its script and Claude. `pause` stops future runs but does not stop a run in progress. To halt everything, run `kill --all`, then `pause --all`.
+**Stopping:**
+- `kill` stops a run in progress, including its script and Claude.
+- `pause` stops new runs. Events keep queueing but do not run.
+- To halt everything: `kill --all`, then `pause --all`.
+- `queue <name> --clear` drops waiting events.
 
-## Data layout (`~/.agentskill`)
+The user can also send these commands in an agent's chat: `/status`, `/run`, `/stop`, `/pause`, `/resume`, `/help`.
+
+## Model
 
 ```
-engine/                   stable engine copy used by the scheduled jobs
-agents/<name>/            agent.json, memory.md, script.*, state.json, runs.jsonl, runs/<timestamp>/
-shared/memory.md          memory shared by all agents (max 600 words)
-config/channels.json      message channels and their secrets (never commit, never echo)
-config/settings.json      absolute paths to python and claude, detected at setup
-config/auth.json          long-lived token or API key for unattended runs (secret)
-logs/engine.log           engine errors
+triggers ──> [inputs gathered] ──> script (deterministic) ──> Claude (judgment, only if needed) ──> outputs
 ```
 
-## Creating an agent
+**Triggers** wake the agent. An agent can have several.
+
+| type | config | woken when |
+|---|---|---|
+| `schedule` | `"days": "daily"` or `["MON", ...]`, `"time": "HH:MM"` | at that time. This is an OS job, so it works even if the hub is down. `inevitable: true` means one catch-up run after downtime. |
+| `agent` | `"from": "<agent>"` (documentation; the sender's output does the wiring) | another agent pings it |
+| `message` | `"channel": "<channel>"` | the user writes to the agent's bot. This is a conversation: the agent sees the thread and replies there. |
+| `file` | `"path"`, `"pattern": "*.mp4"`, `"recursive": false` | a file is created or modified in the folder, once its size is stable |
+| `startup` | none | once per login |
+| `webhook` | none | `POST http://127.0.0.1:8787/hook/<agent>` with its token. `CTL webhook <name>` shows the token. An optional public URL comes from `CTL tunnel on`. |
+
+Every trigger becomes an **event** in `~/.agentskill/queue/<agent>/`, so nothing is lost on reboot. One run handles one event, in order. The event's `payload` is the run's main input.
+
+**Inputs** are fetched by the engine before each run. They are named, and scripts read them with `ak.inputs()`. Claude sees them in its prompt.
+
+| type | config | gives |
+|---|---|---|
+| `url` | `"url"` | page text (HTML stripped) or JSON |
+| `rss` | `"url"`, `"only_new": true`, `"max_items": 50` | feed items: id, title, link, published, summary |
+| `folder` | `"path"`, `"pattern"`, `"only_new": true` | files: path, size, modified |
+| `log` | `"agent"`, `"log"`, `"only_new": true` | records another agent (or this one) appended |
+| `sheet` | `"spreadsheet_id"`, `"range"` | rows (service account; see Google) |
+
+`only_new` cursors advance only when a run succeeds.
+
+**Outputs** take a run's **result** (its final text; exactly `NOTHING_TO_REPORT` means silent) and its **items** (records emitted with `ak.emit` or the `emit_items` tool).
+
+| type | config | does |
+|---|---|---|
+| `channel` | `"channel"`, `"send_result": true` | sends the result. A run woken by a message replies in that chat instead. |
+| `agent` | `"agent"`, `"mode"`, `"batch"` | wakes another agent; see below |
+| `folder` | `"path"`, `"filename": "{date}-{slug}.md"` (also `{time}`, `{n}`, `{agent}`) | one file per item (`content`/`text` field, or JSON) |
+| `log` | `"name"`, `"format": "jsonl"`, `"csv"` or `"sqlite"` | appends items to `agents/<name>/data/<log>.*` |
+| `sheet` | `"spreadsheet_id"`, `"range"`, `"columns": [...]` | appends rows |
+| `doc` | `"document_id"` | appends the result |
+
+Items go to every item output, unless `emit(items, to=["log:news"])` names some. Output names are `type:target`, or an explicit `"name"`. If nothing is emitted, item outputs get `{"text": result}`.
+
+**Agent-to-agent outputs.** Decide both settings with the user, per wire:
+- `mode`:
+  - `always`: after every run, the emitted items, or else the result, are passed on.
+  - `agent`: the agent decides, by calling `trigger_agent` / `ak.trigger` when warranted.
+  - `approval`: the agent proposes candidates in its chat with `propose` / `ak.propose`. The user answers with numbers, `all` or `none`, and the engine forwards the choice without Claude. Or the user answers in words ("only #2, and make it funnier"): that wakes the agent, which forwards with `trigger_agent`. Approval needs a `message` trigger on the proposing agent.
+- `batch`: `item` gives one run of the target per item, in a queue. `list` gives one run with the whole list.
+
+Ping chains stop after 10 hops, to prevent loops.
+
+## Creating agents
 
 ### 1. Interview the user
 
-Ask only what is missing. Use AskUserQuestion when several points are open.
+Ask only what is missing. Use AskUserQuestion for several points. For a pipeline, design all the agents together and show the wiring before writing anything.
 
-- **What it does**: the goal and what a good result looks like.
-- **When it runs**: days and time(s). Use 24h local time. Several entries are allowed.
-- **Inevitable?** If yes and the computer was off or asleep at the scheduled time, the agent runs once at the next startup, login or wake. That run knows how many runs it missed. If no, a missed run is only logged as `missed`.
-- **Where the result goes**: the user decides this per agent and usually gives credentials at creation time. Examples: a Telegram bot token for a bot made for this agent, a WhatsApp Cloud API token, or a Slack or Discord webhook. Ask for them if they were not given. Register them as a channel named after the agent, such as `<name>-telegram`; see Channels. Test the channel before installing the agent. Reuse an existing channel only if the user says so. The user can also choose file only.
-- **What it may do**: this decides the allowed tools; see Permissions.
-- **Starting memory**: facts the agent should know from the first run.
-- Optional: a model (default `sonnet`; `haiku` for trivial tasks, `opus` for hard reasoning), `wake_to_run` (Windows only), and `max_budget_usd`.
+- **What it does**, and what a good result looks like.
+- **Triggers**: when or by what it wakes. For schedules, ask whether it is **inevitable** (one catch-up run after downtime, or skip it).
+- **Inputs**: what data it needs every run (feeds, pages, folders, another agent's log, a sheet).
+- **Outputs**: where results go. For each agent-to-agent wire, ask the **mode** and the **batch**. If the user wants to chat with the agent or approve its choices, it needs a `message` trigger on a two-way channel.
+- **Channel credentials**: the user gives them per agent at creation (see Channels). Ask for them if missing. Name the channel `<agent>-<type>` and test it.
+- **What it may do**: the allowed tools (see Permissions).
+- **Starting memory**: facts it should know from the first run.
+- Optional: a model (default `sonnet`; `haiku` for trivial tasks, `opus` for hard ones), `max_budget_usd`, and `wake_to_run` (Windows only).
 
 ### 2. Split the work: script first, Claude for the rest
 
-Script everything that is deterministic: fetch URLs and APIs, read files, compute, diff against the last run, and filter. Claude costs money and is slower. Use it only for judgment, such as summarizing, writing, deciding, or handling messy input.
+Script everything deterministic: parse feeds, filter, dedupe against the log, compute, format. Claude costs money and is slower. Use it for judgment: choosing, summarizing, writing, chatting.
 
-- `mode: "script"`: no Claude. stdout, or the `ak.done(msg)` message, is the result.
-- `mode: "hybrid"`: the script runs first. `ak.done(msg)` finishes without Claude, for example when nothing changed. `ak.handoff(context)` passes the data to Claude. This is usually the right choice, and `ak.done("")` when there is nothing new saves the most cost.
-- `mode: "llm"`: Claude only, for when nothing can be scripted.
+- `mode: "script"`: no Claude.
+- `mode: "hybrid"`: the script runs first. It finishes with `ak.done(msg)`, or calls `ak.handoff(context)` to pass the rest to Claude. This is usually right, and `ak.done("")` when there is nothing new costs nothing.
+- `mode: "llm"`: Claude only.
 
-Script helper (`import agentkit as ak`, already on PYTHONPATH):
-`ak.done(msg)`, `ak.handoff(context)`, `ak.send(text, channel=None, subject=None)`, `ak.memory()`, `ak.set_memory(text)`, `ak.shared()`, `ak.set_shared(text)`, `ak.missed_runs()`, `ak.trigger()`, `ak.agent_dir()`, `ak.run_dir()`, `ak.config()`.
+Script helper (`import agentkit as ak`):
+- `ak.event()` and `ak.inputs()`
+- `ak.emit(items, to=None)`, `ak.trigger(agent, payload)`, `ak.propose(agent, items, question)`
+- `ak.send(text, channel=None)`, `ak.done(msg)`, `ak.handoff(context)`
+- `ak.read_log(log, agent=None)`, `ak.memory()` / `ak.set_memory(text)`, `ak.shared()` / `ak.set_shared(text)`
+- `ak.missed_runs()`, `ak.trigger_type()`, `ak.agent_dir()`, `ak.run_dir()`, `ak.config()`
 
-Python scripts are preferred because they work on both systems. `.ps1` and `.cmd` work on Windows only, `.sh` on macOS only, and `.js` needs Node. Use only the Python standard library unless the user agrees to install a package. Scripts that keep their own data, such as the last seen items, store it as a file in `ak.agent_dir()`.
+Claude gets the same through MCP tools: `emit_items`, `trigger_agent`, `propose`, `close_proposal`, `read_log`, `send_message`, `update_memory` and `update_shared_memory`.
+
+Python scripts work on both systems. `.ps1` and `.cmd` work on Windows only, `.sh` on macOS only, and `.js` needs Node. Use the standard library unless the user agrees to `CTL deps` (pip). In script mode, a chat reply is the script's `ak.done(...)` message.
 
 ### 3. Write the files
 
-Run `CTL new <name> [--script py]`. The name uses lowercase letters, digits and dashes. Then edit `~/.agentskill/agents/<name>/agent.json`:
+Run `CTL new <name> [--script py]` for each agent. Names are lowercase letters, digits and dashes; `hub`, `login` and `reconcile` are reserved. Then edit `~/.agentskill/agents/<name>/agent.json`. Here is an example pair, not to be created unless asked:
 
 ```json
 {
-  "description": "One line: what this agent does",
-  "enabled": true,
-  "inevitable": false,
-  "schedule": [{"days": "daily", "time": "08:00"}, {"days": ["MON", "FRI"], "time": "18:30"}],
+  "description": "Finds new AI video news daily and asks which deserve a script",
+  "inevitable": true,
+  "triggers": [
+    {"type": "schedule", "days": "daily", "time": "08:00"},
+    {"type": "message", "channel": "news-scraper-telegram"}
+  ],
+  "inputs": [{"type": "rss", "name": "feed", "url": "https://example.com/feed.xml", "only_new": true}],
+  "outputs": [
+    {"type": "log", "name": "news"},
+    {"type": "agent", "agent": "script-maker", "mode": "approval", "batch": "item"}
+  ],
   "mode": "hybrid",
-  "prompt": "The task for Claude. Be specific about the output: format, length, what is worth reporting.",
   "script": "script.py",
+  "prompt": "Pick the 5 most promising items for a video and propose them to script-maker. When the user replies, forward what they chose, adjusted as they asked.",
   "model": "sonnet",
-  "allowed_tools": ["Read", "Write", "Edit", "Glob", "Grep"],
-  "mcp_servers": {},
-  "deliver": ["<name>-telegram"],
-  "deliver_result": true,
-  "notify_on_error": true,
-  "memory_max_words": 250,
-  "timeout_minutes": 30,
-  "max_turns": 40,
-  "max_budget_usd": null,
-  "wake_to_run": false
+  "allowed_tools": ["WebFetch"],
+  "memory_max_words": 250
 }
 ```
 
-Write the script, and seed `memory.md` with the starting facts. The memory is a compact description, not a log.
+Here `script-maker` would have `"triggers": [{"type": "agent", "from": "news-scraper"}]` and, for example, a folder output and a channel output.
+
+Other fields, with their defaults: `enabled` (true), `mcp_servers` ({}), `notify_on_error` (true), `thread_max_messages` (20), `timeout_minutes` (30), `max_turns` (40), `max_budget_usd` (null), `wake_to_run` (false).
+
+Write the scripts. Seed `memory.md`, which is a compact description, not a log.
 
 ### 4. Install and test
 
-1. `CTL install <name>` validates the config and registers the OS job.
-2. `CTL run <name>` runs it once now, in the foreground so you see the result. Show the user the output.
-3. Fix any problems. Re-run `install` after every `agent.json` change, because the schedule, inevitable and enabled settings reach the OS only through `install`.
-4. Finish by showing `CTL status`.
+1. Install the downstream agents first: `CTL install <name>`. This validates the agent, registers the schedule with the OS, and makes the hub pick up its listeners.
+2. Test with real data:
+   - `CTL run <name> --input '<json>'` runs it in the foreground. Use `ping <name> --payload '<json>' --from <agent>` to test as if another agent sent it.
+   - Then check the downstream agents with `CTL logs <name>` and `CTL output <name>`.
+3. For chat agents, ask the user to send the bot a message and watch `CTL logs`.
+4. Finish with `CTL graph` and `CTL status`.
 
 ## Editing an agent
 
-Change `agent.json`, the script, or `memory.md`, then run `CTL install <name>`. To change where an agent delivers, add a new channel (see Channels) and update `deliver`.
+Change `agent.json`, the script or `memory.md`, then run `CTL install <name>`. The hub restarts itself within about 10 seconds to pick up the changes.
 
 ## Permissions (allowed_tools)
 
-Runs are unattended and use `--permission-mode dontAsk`, so any tool not listed is denied. The agent's own MCP tools are always allowed. Pick the smallest set that works:
+Runs use `--permission-mode dontAsk`: any tool not listed is denied. The agentkit MCP tools are always allowed. Keep the list minimal:
 
 - Read-only: `["Read", "Glob", "Grep"]`
-- Web research: add `"WebSearch", "WebFetch"`
-- Files: add `"Write", "Edit"`. The working folder is the agent's folder; use absolute paths for other folders.
-- Specific commands: `"Bash(git status:*)"`, `"Bash(python:*)"`. Never allow a bare `Bash` or `PowerShell` unless the user explicitly asks for it.
-- Extra MCP servers go under `mcp_servers` (same shape as Claude Code's `mcpServers`). They are allowed automatically.
+- Web: add `"WebSearch", "WebFetch"`
+- Files: add `"Write", "Edit"`. The working folder is the agent folder.
+- Specific commands: `"Bash(git status:*)"`. Never a bare `Bash` or `PowerShell` unless the user explicitly asks.
+
+Agents woken by email or a webhook can be reached by outsiders: email senders can be forged, and a webhook can be made public through a tunnel. Give such agents only harmless tools, and tell the user why.
 
 ## Memory
 
-- `memory.md` is per agent and holds at most `memory_max_words` words. It is a **refined description**: each run rewrites it more specifically through the `update_memory` MCP tool. It never grows into a log. If a run leaves it over the cap, the engine restores the previous version.
-- `shared/memory.md` is shared by all agents (600 words max). Agents update it with `update_shared_memory`.
-- `runs.jsonl` is the run history: ok, error, missed, skipped or stopped, with cost and delivery.
+- `memory.md` is per agent and capped at `memory_max_words`. Each run rewrites it more specifically through `update_memory`. If a run leaves it over the cap, the engine restores the previous version.
+- `shared/memory.md` is shared by all agents (600 words max).
+- A chat thread keeps its last messages per channel (`threads/<channel>.jsonl`). Anything lasting belongs in memory.
 
 ## Channels
 
-Each agent normally gets its own channel, named `<agent>-<type>`. Secrets stay in `~/.agentskill/config/channels.json`. Never echo them back, and never put them anywhere else.
+Secrets live only in `~/.agentskill/config/`. Never echo them. Name channels `<agent>-<type>` and always run `CTL channels test <channel>`.
 
-- **Telegram**: the user gives a bot token from @BotFather.
+- **Telegram (two-way)**: the user gives the bot token from @BotFather.
   1. Run `CTL channels telegram-chat-id <token>`.
-  2. If it finds no chat, ask the user to send the bot `/start`, then run the command again.
-  3. If it finds exactly one chat, use it. If it finds several, ask the user which one.
-  4. Run `CTL channels add <agent>-telegram --type telegram --set bot_token=<token> --set chat_id=<id>`.
-- **WhatsApp** (Meta WhatsApp Cloud API): the user needs three things from the Meta app's WhatsApp page:
-  - a permanent System User access token
-  - the phone number ID
-  - the recipient's number in international format, without `+`
+  2. If it finds no chat, ask the user to send the bot `/start`, then run it again.
+  3. If it finds several chats, ask which one.
+  4. Run `CTL channels add <agent>-telegram --type telegram --set bot_token=<t> --set chat_id=<id>`.
 
-  Register them with `CTL channels add <agent>-whatsapp --type whatsapp --set access_token=<t> --set phone_number_id=<id> --set to=<number>`. Meta delivers free-form text only within 24h of the recipient's last message to the business number. Less frequent agents need an approved template with one body variable: add `--set template=<name>`, plus `--set template_lang=<code>` if the language is not `en_US`. Tell the user about this limit.
-- **Email**: for Gmail, use an app password: `CTL channels add <agent>-mail --type smtp --set host=smtp.gmail.com --set port=587 --set user=<addr> --set password=<app-pw> --set to=<addr>`
-- **Discord or Slack**: `CTL channels add <agent>-discord --type discord --set webhook_url=<url>`. Use `--type slack` for Slack.
-- Always run `CTL channels test <channel>`.
+  Only messages from that chat wake the agent.
+- **Email**: send-only with `--type smtp --set host=smtp.gmail.com --set port=587 --set user=<addr> --set password=<app-pw> --set to=<addr>`. For two-way, add `--set imap_host=imap.gmail.com`. Replies from `to`, or from `allowed_from`, wake the agent; the mailbox is checked every 60 seconds.
+- **Slack**:
+  - Send-only: `--set webhook_url=<url>`.
+  - Two-way: a Slack app with Socket Mode on, an app token (`xapp-`, `connections:write`) and a bot token (`xoxb-`, `chat:write`, `channels:history`), subscribed to `message.channels` events, and invited to the channel. Add it with `--type slack --set bot_token=... --set app_token=... --set channel_id=C... --set allowed_user_ids=U...`. Then run `CTL deps`.
+- **Discord**:
+  - Send-only: `--set webhook_url=<url>`.
+  - Two-way: a bot with the Message Content intent on, invited to the server. Add it with `--type discord --set bot_token=... --set channel_id=... --set allowed_user_ids=...`. Then run `CTL deps`.
+- **WhatsApp (send-only)**: `--type whatsapp --set access_token=<permanent token> --set phone_number_id=<id> --set to=<number>`. Meta delivers free-form text only within 24h of the user's last message. Otherwise it needs an approved template (`--set template=<name>`). Tell the user.
 
-The final result goes to every channel in `deliver`, unless it is exactly `NOTHING_TO_REPORT`. Mid-run, Claude can use the `send_message` MCP tool, and scripts can use `ak.send`.
+## Google Sheets/Docs
 
-## How scheduling works
+1. The user creates a Google Cloud service account, enables the Sheets and Docs APIs, and downloads a JSON key.
+2. Run `CTL google set-key <path.json>`. It prints the account's email.
+3. The user shares each Sheet or Doc with that email as Editor.
+4. Run `CTL deps`.
 
-- **Windows**: each agent is a task in Task Scheduler under `\AgentSkill\`. It runs `pythonw.exe` with no window, as the user, while the user is logged on. Inevitable agents also get `StartWhenAvailable`.
-- **macOS**: each agent is a LaunchAgent, `~/Library/LaunchAgents/com.agentskill.<name>.plist`, that runs while the user is logged in. launchd starts jobs missed during sleep once on wake. A paused agent's plist is removed.
-- The login/wake job (`_reconcile`; on Mac `com.agentskill.reconcile`) logs missed runs. It also starts catch-up runs for inevitable agents, which covers a computer that was powered off.
-- A run that starts more than 15 minutes late is a catch-up. Inevitable agents run **once**, with `MISSED_RUNS=n`. A non-inevitable agent logs the run as missed and does not run.
-- Runs use `--setting-sources project,local`, so the user's own hooks and plugins do not affect them. Each run's files are in `runs/<timestamp>/`.
+## How it runs
+
+- **Schedule triggers** are OS jobs: Task Scheduler `\AgentSkill\<name>` on Windows, or a LaunchAgent `com.agentskill.<name>` on macOS. Inevitable agents catch up once after downtime (`MISSED_RUNS=n`). A non-inevitable agent whose run is late logs it as missed.
+- **The hub** handles everything else. It starts at login: from the `\AgentSkill\_login` task on Windows, and from `com.agentskill.login` plus the KeepAlive job `com.agentskill.hub` on macOS. It runs the message listeners, the folder watcher and the webhook server, starts agents with queued events, and logs missed runs after sleep. `CTL status` shows whether it is running.
+- Runs use `--setting-sources project,local`, so the user's own hooks and plugins do not affect them.
+- Each run's files are in `agents/<name>/runs/<time>/`: `event.json`, `inputs.json`, `prompt.md`, `output.md` and `items.jsonl`.

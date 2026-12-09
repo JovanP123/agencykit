@@ -1,4 +1,5 @@
-"""Shared paths, agent config, schedule math, state, run log, memory and locking."""
+"""Shared paths, agent config (triggers -> agent -> outputs), schedule math, state, run log,
+event queue, conversation threads, memory and locking."""
 from __future__ import annotations
 
 import datetime as dt
@@ -11,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "2.0.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -24,6 +25,8 @@ AGENTS = HOME / "agents"
 SHARED = HOME / "shared"
 CONFIG = HOME / "config"
 LOGS = HOME / "logs"
+QUEUE = HOME / "queue"
+HUB_STATE = HOME / "hub.json"
 
 SHARED_MEMORY = SHARED / "memory.md"
 SHARED_MEMORY_MAX_WORDS = 600
@@ -33,24 +36,50 @@ TASK_FOLDER = "AgentSkill"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+MAX_CHAIN = 10  # longest agent -> agent ping chain (stops loops)
+
+TRIGGER_TYPES = ("schedule", "agent", "message", "file", "startup", "webhook")
+INPUT_TYPES = ("url", "rss", "folder", "log", "sheet")
+OUTPUT_TYPES = ("channel", "agent", "folder", "log", "sheet", "doc")
 
 DEFAULTS: dict = {
     "description": "",
     "enabled": True,
+    # schedule triggers only: a run missed while the computer was off/asleep happens once later
     "inevitable": False,
-    # list of {"days": "daily" | ["MON", ...], "time": "HH:MM"}
-    "schedule": [],
+    # what wakes the agent; any number of:
+    #   {"type": "schedule", "days": "daily" | ["MON", ...], "time": "HH:MM"}
+    #   {"type": "agent", "from": "<agent>"}            woken by that agent's output (see outputs)
+    #   {"type": "message", "channel": "<channel>"}     you write to it (telegram, email, slack, discord)
+    #   {"type": "file", "path": "<folder>", "pattern": "*.mp4", "recursive": false}
+    #   {"type": "startup"}                             once per login
+    #   {"type": "webhook"}                             POST http://127.0.0.1:<port>/hook/<agent>
+    "triggers": [],
+    # data the engine fetches before each run (named; scripts get them via ak.inputs()):
+    #   {"type": "url", "name": "page", "url": "https://..."}
+    #   {"type": "rss", "name": "feed", "url": "https://...", "only_new": true}
+    #   {"type": "folder", "name": "inbox", "path": "...", "pattern": "*", "only_new": true}
+    #   {"type": "log", "name": "news", "agent": "<agent>", "log": "news", "only_new": true}
+    #   {"type": "sheet", "name": "rows", "spreadsheet_id": "...", "range": "Sheet1!A:Z"}
+    "inputs": [],
+    # where results go; any number of:
+    #   {"type": "channel", "channel": "<channel>"}                            the final result
+    #   {"type": "agent", "agent": "<agent>", "mode": "always|agent|approval", "batch": "item|list"}
+    #   {"type": "folder", "path": "...", "filename": "{date}-{slug}.md"}
+    #   {"type": "log", "name": "news", "format": "jsonl|csv|sqlite"}
+    #   {"type": "sheet", "spreadsheet_id": "...", "range": "Sheet1!A:Z", "columns": ["title", "url"]}
+    #   {"type": "doc", "document_id": "..."}
+    "outputs": [],
     # llm: only Claude; script: only the script; hybrid: script first, Claude only if the script hands off
     "mode": "llm",
     "prompt": "",
-    "script": None,  # file in the agent folder: .py, .ps1, .js or .cmd/.bat
+    "script": None,  # file in the agent folder: .py (any OS), .ps1/.cmd (Windows), .sh (macOS), .js
     "model": "sonnet",
     "allowed_tools": ["Read", "Write", "Edit", "Glob", "Grep"],
     "mcp_servers": {},  # extra MCP servers, same shape as Claude Code's mcpServers
-    "deliver": [],  # channel names from config/channels.json
-    "deliver_result": True,  # send the final result to every deliver channel
     "notify_on_error": True,
     "memory_max_words": 250,
+    "thread_max_messages": 20,  # conversation messages shown to a message-triggered run
     "timeout_minutes": 30,
     "max_turns": 40,
     "max_budget_usd": None,
@@ -155,10 +184,49 @@ def save_agent(name: str, cfg: dict) -> None:
     write_json(agent_dir(name) / "agent.json", data)
 
 
+def channels_config() -> dict:
+    return read_json(CONFIG / "channels.json", {}) or {}
+
+
+def triggers_of(cfg: dict, kind: str) -> list[dict]:
+    return [t for t in cfg["triggers"] if t.get("type") == kind]
+
+
+def outputs_of(cfg: dict, kind: str) -> list[dict]:
+    return [o for o in cfg["outputs"] if o.get("type") == kind]
+
+
+def schedule_of(cfg: dict) -> list[dict]:
+    return [{"days": t.get("days", "daily"), "time": t["time"]} for t in triggers_of(cfg, "schedule")]
+
+
+def message_channels(cfg: dict) -> list[str]:
+    return [t["channel"] for t in triggers_of(cfg, "message")]
+
+
+def result_channels(cfg: dict) -> list[str]:
+    return [o["channel"] for o in outputs_of(cfg, "channel") if o.get("send_result", True)]
+
+
+def sendable_channels(cfg: dict) -> list[str]:
+    return list(dict.fromkeys([o["channel"] for o in outputs_of(cfg, "channel")] + message_channels(cfg)))
+
+
+def output_name(o: dict) -> str:
+    if o.get("name"):
+        return o["name"]
+    target = o.get("agent") or o.get("channel") or o.get("name") or o.get("spreadsheet_id") or o.get("document_id") or ""
+    return f"{o['type']}:{target}" if target else o["type"]
+
+
+def input_name(i: dict, idx: int) -> str:
+    return i.get("name") or f"{i['type']}{idx}"
+
+
 def validate_agent(cfg: dict) -> list[str]:
     errs = []
-    if not NAME_RE.match(cfg["name"]):
-        errs.append("name must be lowercase letters, digits and dashes (max 40)")
+    if not NAME_RE.match(cfg["name"]) or cfg["name"] in ("hub", "login", "reconcile"):
+        errs.append("name must be lowercase letters, digits and dashes (max 40), not hub/login/reconcile")
     if cfg["mode"] not in ("llm", "script", "hybrid"):
         errs.append("mode must be llm, script or hybrid")
     if cfg["mode"] in ("llm", "hybrid") and not cfg["prompt"].strip():
@@ -168,20 +236,76 @@ def validate_agent(cfg: dict) -> list[str]:
             errs.append("script/hybrid agents need a script file")
         elif not (agent_dir(cfg["name"]) / cfg["script"]).exists():
             errs.append(f"script file not found: {cfg['script']}")
-    if not cfg["schedule"]:
-        errs.append("schedule is empty")
-    for i, e in enumerate(cfg["schedule"]):
-        if not TIME_RE.match(str(e.get("time", ""))):
-            errs.append(f"schedule[{i}].time must be HH:MM (24h)")
-        days = e.get("days", "daily")
-        if days != "daily":
-            if not isinstance(days, list) or not days or any(d not in DAYS for d in days):
-                errs.append(f"schedule[{i}].days must be 'daily' or a list of {DAYS}")
-    channels = read_json(CONFIG / "channels.json", {}) or {}
-    for ch in cfg["deliver"]:
-        if ch not in channels:
-            errs.append(f"deliver channel '{ch}' is not defined in config/channels.json")
+    if not cfg["triggers"]:
+        errs.append("no triggers: the agent would only run manually (add at least one)")
+    channels = channels_config()
+    names = set(agent_names())
+    for i, t in enumerate(cfg["triggers"]):
+        k = t.get("type")
+        if k not in TRIGGER_TYPES:
+            errs.append(f"triggers[{i}].type must be one of {TRIGGER_TYPES}")
+        elif k == "schedule":
+            if not TIME_RE.match(str(t.get("time", ""))):
+                errs.append(f"triggers[{i}].time must be HH:MM (24h)")
+            days = t.get("days", "daily")
+            if days != "daily" and (not isinstance(days, list) or not days or any(d not in DAYS for d in days)):
+                errs.append(f"triggers[{i}].days must be 'daily' or a list of {DAYS}")
+        elif k == "message":
+            ch = channels.get(t.get("channel"))
+            if not ch:
+                errs.append(f"triggers[{i}]: channel '{t.get('channel')}' is not defined")
+            elif not _can_receive(ch):
+                errs.append(f"triggers[{i}]: channel '{t.get('channel')}' cannot receive messages "
+                            "(telegram, smtp+imap_host, slack bot+app token, or discord bot token needed)")
+        elif k == "file" and not t.get("path"):
+            errs.append(f"triggers[{i}]: file trigger needs a path")
+        elif k == "agent" and t.get("from") and t["from"] not in names:
+            errs.append(f"triggers[{i}]: agent '{t['from']}' does not exist (yet)")
+    for i, inp in enumerate(cfg["inputs"]):
+        k = inp.get("type")
+        if k not in INPUT_TYPES:
+            errs.append(f"inputs[{i}].type must be one of {INPUT_TYPES}")
+        elif k in ("url", "rss") and not inp.get("url"):
+            errs.append(f"inputs[{i}]: needs url")
+        elif k == "folder" and not inp.get("path"):
+            errs.append(f"inputs[{i}]: needs path")
+        elif k == "log" and not (inp.get("agent") and inp.get("log")):
+            errs.append(f"inputs[{i}]: needs agent and log")
+        elif k == "sheet" and not inp.get("spreadsheet_id"):
+            errs.append(f"inputs[{i}]: needs spreadsheet_id")
+    for i, o in enumerate(cfg["outputs"]):
+        k = o.get("type")
+        if k not in OUTPUT_TYPES:
+            errs.append(f"outputs[{i}].type must be one of {OUTPUT_TYPES}")
+        elif k == "channel" and o.get("channel") not in channels:
+            errs.append(f"outputs[{i}]: channel '{o.get('channel')}' is not defined")
+        elif k == "agent":
+            if not o.get("agent"):
+                errs.append(f"outputs[{i}]: needs agent")
+            if o.get("mode", "agent") not in ("always", "agent", "approval"):
+                errs.append(f"outputs[{i}].mode must be always, agent or approval")
+            if o.get("batch", "item") not in ("item", "list"):
+                errs.append(f"outputs[{i}].batch must be item or list")
+            if o.get("mode") == "approval" and not message_channels(cfg):
+                errs.append(f"outputs[{i}]: approval needs a message trigger, so you can answer the proposal")
+        elif k == "folder" and not o.get("path"):
+            errs.append(f"outputs[{i}]: needs path")
+        elif k == "log" and not o.get("name"):
+            errs.append(f"outputs[{i}]: log needs a name")
+        elif k == "log" and o.get("format", "jsonl") not in ("jsonl", "csv", "sqlite"):
+            errs.append(f"outputs[{i}].format must be jsonl, csv or sqlite")
+        elif k == "sheet" and not o.get("spreadsheet_id"):
+            errs.append(f"outputs[{i}]: needs spreadsheet_id")
+        elif k == "doc" and not o.get("document_id"):
+            errs.append(f"outputs[{i}]: needs document_id")
     return errs
+
+
+def _can_receive(ch: dict) -> bool:
+    k = ch.get("type")
+    return (k == "telegram" or (k == "smtp" and ch.get("imap_host"))
+            or (k == "slack" and ch.get("bot_token") and ch.get("app_token") and ch.get("channel_id"))
+            or (k == "discord" and ch.get("bot_token") and ch.get("channel_id")))
 
 
 def describe_schedule(schedule: list[dict]) -> str:
@@ -190,6 +314,34 @@ def describe_schedule(schedule: list[dict]) -> str:
         days = e.get("days", "daily")
         parts.append(f"{'daily' if days == 'daily' else ','.join(days)} {e['time']}")
     return "; ".join(parts)
+
+
+def describe_triggers(cfg: dict) -> str:
+    parts = []
+    sched = schedule_of(cfg)
+    if sched:
+        parts.append(describe_schedule(sched) + (" (inevitable)" if cfg["inevitable"] else ""))
+    for t in cfg["triggers"]:
+        k = t.get("type")
+        if k == "agent":
+            parts.append(f"ping from {t.get('from') or 'any agent'}")
+        elif k == "message":
+            parts.append(f"msg:{t['channel']}")
+        elif k == "file":
+            parts.append(f"file:{Path(t['path']).name}/{t.get('pattern', '*')}")
+        elif k in ("startup", "webhook"):
+            parts.append(k)
+    return "; ".join(parts) or "manual only"
+
+
+def describe_outputs(cfg: dict) -> str:
+    parts = []
+    for o in cfg["outputs"]:
+        if o["type"] == "agent":
+            parts.append(f"-> {o['agent']} ({o.get('mode', 'agent')}, {o.get('batch', 'item')})")
+        else:
+            parts.append(output_name(o))
+    return ", ".join(parts) or "file only"
 
 
 # ---------------------------------------------------------------- schedule math
@@ -362,3 +514,129 @@ class FileLock:
 
     def __exit__(self, *exc):
         self.release()
+
+
+# ---------------------------------------------------------------- spawning
+
+def spawn_agentctl(*args: str) -> None:
+    """Start `agentctl <args>` detached, without a window."""
+    import subprocess
+    st = settings()
+    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+          "cwd": str(ENGINE)}
+    if IS_WIN:
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        py = st.get("pythonw_path") or st["python_path"]
+    else:
+        kw["start_new_session"] = True
+        py = st["python_path"]
+    subprocess.Popen([py, str(ENGINE / "agentctl.py"), *args], **kw)
+
+
+# ---------------------------------------------------------------- event queue
+# Each pending trigger is one JSON file in queue/<agent>/, so nothing is lost on reboot.
+
+def queue_dir(name: str) -> Path:
+    return QUEUE / name
+
+
+def enqueue(name: str, event: dict, kick_now: bool = True) -> dict:
+    import uuid
+    event = {"id": uuid.uuid4().hex[:12], "created": iso(now()), "chain": [], **event}
+    d = queue_dir(name)
+    d.mkdir(parents=True, exist_ok=True)
+    write_json(d / f"{time.time_ns()}-{event['id']}.json", event)
+    if kick_now:
+        kick(name)
+    return event
+
+
+def queue_files(name: str) -> list[Path]:
+    d = queue_dir(name)
+    return sorted(d.glob("*.json")) if d.exists() else []
+
+
+def kick(name: str) -> None:
+    """Make sure queued events of this agent get processed: start a drain unless one is running."""
+    try:
+        cfg = load_agent(name)
+    except SystemExit:
+        return
+    if cfg["enabled"] and queue_files(name) and not running_pid(name):
+        spawn_agentctl("drain", name)
+
+
+def ping_agent(source: str, target: str, payload, batch: str = "item", chain: list | None = None,
+               note: str | None = None) -> list[dict]:
+    """Queue `target` with `payload` from agent `source`. batch=item: one event per list element."""
+    chain = list(chain or []) + [source]
+    if len(chain) > MAX_CHAIN:
+        raise RuntimeError(f"ping chain too long ({' -> '.join(chain)} -> {target}); stopped to avoid a loop")
+    if target not in agent_names():
+        raise RuntimeError(f"agent '{target}' does not exist")
+    payloads = payload if (batch == "item" and isinstance(payload, list)) else [payload]
+    # no kick here: this may run inside another agent's process tree; the hub (or the run that
+    # finishes) starts the target, so killing the source never takes the target down with it
+    return [enqueue(target, {"type": "agent", "source": source, "payload": p, "note": note, "chain": chain},
+                    kick_now=False) for p in payloads]
+
+
+# ---------------------------------------------------------------- conversation threads and proposals
+
+def thread_path(name: str, channel: str) -> Path:
+    return agent_dir(name) / "threads" / f"{channel}.jsonl"
+
+
+def append_thread(name: str, channel: str, role: str, text: str, **extra) -> None:
+    p = thread_path(name, channel)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": iso(now()), "role": role, "text": text, **extra}, ensure_ascii=False) + "\n")
+    lines = p.read_text(encoding="utf-8").splitlines()
+    if len(lines) > 400:  # keep the file small; old turns live on only through refined memory
+        write_text_atomic(p, "\n".join(lines[-200:]) + "\n")
+
+
+def read_thread(name: str, channel: str, n: int) -> list[dict]:
+    p = thread_path(name, channel)
+    if not p.exists():
+        return []
+    return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()[-n:] if l.strip()]
+
+
+def proposals_path(name: str) -> Path:
+    return agent_dir(name) / "proposals.json"
+
+
+def open_proposals(name: str) -> dict:
+    return read_json(proposals_path(name), {}) or {}
+
+
+def save_proposals(name: str, data: dict) -> None:
+    write_json(proposals_path(name), data)
+
+
+# ---------------------------------------------------------------- secrets: webhook tokens
+
+def webhook_token(name: str, create: bool = False) -> str | None:
+    import secrets as _s
+    path = CONFIG / "webhooks.json"
+    toks = read_json(path, {}) or {}
+    if name not in toks and create:
+        toks[name] = _s.token_urlsafe(24)
+        write_json(path, toks)
+        if not IS_WIN:
+            path.chmod(0o600)
+    return toks.get(name)
+
+
+def hub_pid() -> int | None:
+    st = read_json(HUB_STATE, {}) or {}
+    pid = st.get("pid")
+    return pid if pid and pid_alive(pid) else None
+
+
+def ensure_hub() -> None:
+    if not hub_pid():
+        from scheduler import start_hub
+        start_hub()

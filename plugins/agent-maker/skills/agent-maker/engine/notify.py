@@ -7,6 +7,14 @@ Channels are named in config/channels.json, for example:
                   "user": "me@gmail.com", "password": "app-password", "to": "me@gmail.com"},
   "discord":     {"type": "discord", "webhook_url": "https://discord.com/api/webhooks/..."},
   "slack":       {"type": "slack", "webhook_url": "https://hooks.slack.com/services/..."},
+
+Two-way (the channel can also wake agents, see listeners.py):
+  telegram: always (only messages from chat_id are accepted)
+  smtp:     add "imap_host" (e.g. imap.gmail.com); replies from "allowed_from" (default: "to") are read
+  slack:    {"type": "slack", "bot_token": "xoxb-...", "app_token": "xapp-...", "channel_id": "C...",
+             "allowed_user_ids": ["U..."]}   (Socket Mode; needs `pip install websocket-client`)
+  discord:  {"type": "discord", "bot_token": "...", "channel_id": "...", "allowed_user_ids": ["..."]}
+            (gateway; Message Content intent on; needs `pip install websocket-client`)
   "whatsapp":    {"type": "whatsapp", "access_token": "EAAG...", "phone_number_id": "1234567890",
                   "to": "38970123456"}
 }
@@ -32,6 +40,10 @@ def load_channels() -> dict:
     return read_json(CONFIG / "channels.json", {}) or {}
 
 
+def channel_label(channel: str) -> str:
+    return f"{channel} ({load_channels().get(channel, {}).get('type', '?')})"
+
+
 def _post_json(url: str, payload: dict, headers: dict | None = None) -> None:
     req = urllib.request.Request(
         url,
@@ -53,7 +65,7 @@ def send(channel: str, text: str, subject: str | None = None) -> None:
     ch = channels[channel]
     kind = ch.get("type")
     if kind == "telegram":
-        url = f"https://api.telegram.org/bot{ch['bot_token']}/sendMessage"
+        url = f"{ch.get('api_base', 'https://api.telegram.org')}/bot{ch['bot_token']}/sendMessage"
         body = f"{subject}\n\n{text}" if subject else text
         for part in _chunks(body, 4000):
             _post_json(url, {"chat_id": ch["chat_id"], "text": part, "disable_web_page_preview": True})
@@ -76,10 +88,25 @@ def send(channel: str, text: str, subject: str | None = None) -> None:
     elif kind == "discord":
         body = f"**{subject}**\n{text}" if subject else text
         for part in _chunks(body, 1900):
-            _post_json(ch["webhook_url"], {"content": part})
+            if ch.get("bot_token") and ch.get("channel_id"):
+                _post_json(f"https://discord.com/api/v10/channels/{ch['channel_id']}/messages",
+                           {"content": part}, {"Authorization": f"Bot {ch['bot_token']}"})
+            else:
+                _post_json(ch["webhook_url"], {"content": part})
     elif kind == "slack":
         body = f"*{subject}*\n{text}" if subject else text
-        _post_json(ch["webhook_url"], {"text": body})
+        if ch.get("bot_token") and ch.get("channel_id"):
+            req = urllib.request.Request(
+                "https://slack.com/api/chat.postMessage",
+                data=json.dumps({"channel": ch["channel_id"], "text": body}).encode(),
+                headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": UA,
+                         "Authorization": f"Bearer {ch['bot_token']}"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                res = json.loads(r.read())
+            if not res.get("ok"):
+                raise RuntimeError(f"slack: {res.get('error')}")
+        else:
+            _post_json(ch["webhook_url"], {"text": body})
     elif kind == "whatsapp":
         url = f"https://graph.facebook.com/{ch.get('api_version', 'v21.0')}/{ch['phone_number_id']}/messages"
         auth = {"Authorization": f"Bearer {ch['access_token']}"}

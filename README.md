@@ -1,21 +1,41 @@
 # agent-maker
 
-A Claude Code plugin that turns a description like *"every weekday at 8:00, check my GitHub notifications and send me a summary on Telegram"* into an agent that runs on your computer as a real OS job. It uses Windows Task Scheduler or macOS launchd, and it keeps running when Claude Code is closed.
+A Claude Code plugin for building agents that live on your computer. Each agent is
 
-- **Scripts first, Claude second.** Each agent does the predictable work in a script: fetching, filtering, comparing. It calls Claude only for the parts that need judgment, which keeps runs cheap.
-- **Inevitable agents.** If the computer was off or asleep at the scheduled time, the agent runs once at the next startup, login or wake, and knows how many runs it missed. Non-inevitable agents just log the missed run.
-- **Memory that stays small.** Each agent has a `memory.md` with a word limit. Every run rewrites it into a sharper description instead of appending to it. All agents also share one memory file.
-- **Messaging.** Telegram, WhatsApp (Cloud API), email (SMTP), Discord and Slack. Each agent can have its own bot.
-- **Control.** You can see which agents are running, stop a run, pause or resume an agent, read its logs and read its memory.
+```
+triggers  ->  inputs  ->  agent (script first, Claude only where judgment is needed)  ->  outputs
+```
+
+and each part can be a list. Agents keep running when Claude Code is closed, on Windows (Task Scheduler) and macOS (launchd).
+
+Examples:
+- *Every morning at 8:00, news-scraper reads three RSS feeds and logs everything new. It proposes the 5 best stories to me on Telegram. I reply "2 and 4, make 4 funnier", and script-maker wakes up once per chosen story and writes a video script into my Scripts folder.*
+- *When a new `.mp4` lands in `Downloads/raw`, transcribe it and email me a summary.*
+- *Every Friday, summarize my GitHub notifications into a Google Sheet.*
+
+## What it can do
+
+| | |
+|---|---|
+| **Triggers** | schedule (daily or weekdays at a time) · a ping from another agent · a chat message to the agent's bot · a new or changed file in a folder · login/startup · webhook (local, or public via a cloudflared tunnel) |
+| **Inputs** | web pages and APIs · RSS feeds · folders · other agents' logs · Google Sheets. "Only new" inputs remember what they've already seen. |
+| **Outputs** | Telegram · WhatsApp · email · Slack · Discord · other agents · files in a folder · logs (JSONL, CSV, SQLite) · Google Sheets and Docs |
+| **Agent to agent** | Each wire runs in one of three modes: `always` (pass everything on), `agent` (the agent decides), or `approval` (it asks you first, and you reply with numbers or plain words). Each wire also chooses between one run per item and one run with the whole list. |
+| **Conversations** | Write to an agent's bot and it answers in the thread. It remembers the conversation and its own refined memory. |
+| **Inevitable** | If the computer was off or asleep at the scheduled time, the agent runs once afterwards and knows how many runs it missed. |
+| **Memory** | Each agent has a `memory.md` with a word limit. Every run rewrites it more precisely instead of appending. All agents also share one memory file. |
+| **Control** | A status panel, a wiring graph, run, kill, pause, resume, queue, logs and memory. You can also send `/status`, `/stop`, `/pause` and similar from chat. |
+| **Durable** | Every trigger is an event queued on disk, so nothing is lost on reboot. |
 
 ## Requirements
 
 | | Windows 10/11 | macOS 12+ |
 |---|---|---|
-| Claude Code | installed and logged in (`claude` works in a terminal) | same |
-| Python | 3.9+ as `python` ([python.org](https://www.python.org/downloads/) or Miniconda) | 3.9+ as `python3` (comes with Xcode Command Line Tools, or Homebrew) |
+| Claude Code | installed and logged in | same |
+| Python | 3.9+ as `python` (python.org or Miniconda) | 3.9+ as `python3` (Xcode CLT or Homebrew) |
+| Optional | `websocket-client` for two-way Slack/Discord, `google-api-python-client google-auth` for Google, and `cloudflared` for a public webhook URL. `/agent-maker deps` installs the Python packages. | same |
 
-Each agent's Claude runs are billed to **your own** Claude subscription or API key.
+Agent runs that use Claude are billed to **your own** Claude subscription or API key.
 
 ## Install
 
@@ -26,22 +46,15 @@ In Claude Code:
 /plugin install agent-maker@agent-maker
 ```
 
-Or from a terminal:
-
-```
-claude plugin marketplace add GITHUB_USER/agent-maker
-claude plugin install agent-maker@agent-maker
-```
-
-Restart Claude Code, or run `/reload-plugins`. Then run setup once:
+Run `/reload-plugins` (or restart Claude Code), then:
 
 ```
 /agent-maker setup
 ```
 
-Setup copies the engine to `~/.agentskill/engine`, finds `python` and `claude`, and registers a small login/wake job.
+Setup installs the engine in `~/.agentskill` and registers a login job. It also starts the **hub**, a small background process that listens for messages, files and webhooks.
 
-**Then make unattended runs reliable.** A normal Claude login can expire, and scheduled runs would then fail. Run these in a terminal:
+**Make unattended runs reliable.** A normal Claude login can expire, and every unattended run would then fail. Run these in a terminal:
 
 ```
 claude setup-token                                       # prints a long-lived token (Claude subscription)
@@ -50,7 +63,7 @@ python ~/.agentskill/engine/agentctl.py auth set-token   # Windows; macOS: pytho
 
 If you use an API key instead, run `auth set-api-key`.
 
-> If `/agent-maker` is not recognized, use the full plugin name `/agent-maker:agent-maker`. It works the same way.
+> If `/agent-maker` is not recognized, use the full name `/agent-maker:agent-maker`.
 
 ### Update
 
@@ -59,86 +72,80 @@ claude plugin marketplace update agent-maker
 claude plugin update agent-maker@agent-maker
 ```
 
-Then run `/agent-maker setup` again. Your agents, memories and channels in `~/.agentskill` are never touched by updates.
+Then run `/agent-maker setup` again. Your agents, memories and channels in `~/.agentskill` are not touched.
 
 ## Usage
 
-Create an agent by describing it:
+Describe what you want:
 
 ```
-/agent-maker every Monday and Thursday at 9:00, check https://example.com/jobs for new
-             Python jobs and send me the new ones on Telegram. Inevitable.
+/agent-maker every weekday at 8:00 check these feeds: <urls>. Log every new story, and send me the
+             5 best on Telegram so I can pick which ones go to a script-writing agent.
+             Inevitable. Here's the bot token: ...
 ```
 
-Claude asks for anything missing. That can be the bot token, what counts as a new job, or what the agent may access. Then it writes the agent, tests the channel, does one test run and shows you the result.
-
-Manage agents:
+Claude asks about anything missing: the trigger, the inputs, where each output goes, approval or automatic forwarding, one run per item or one per list, and permissions. It then writes the agents, tests the channels, runs them once with real data and shows you the wiring.
 
 | Command | What it does |
 |---|---|
-| `/agent-maker` or `/agent-maker status` | Panel: every agent, running now or not, schedule, next run, last result |
-| `/agent-maker run <name>` | Run now, in the background |
+| `/agent-maker` or `status` | Panel: every agent's state (RUNNING, ready, paused), triggers, queue, next and last run, outputs, and the hub |
+| `/agent-maker graph` | How agents, channels, inputs and outputs connect |
+| `/agent-maker run <name> [input]` | Run now, optionally with an input payload |
 | `/agent-maker kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
-| `/agent-maker pause <name>` / `pause --all` | Stop future runs |
-| `/agent-maker resume <name>` / `resume --all` | Start scheduling again |
-| `/agent-maker logs <name>` | Run history: status, cost, where it was delivered |
-| `/agent-maker output <name>` | Latest result |
-| `/agent-maker memory <name>` / `memory --shared` | What the agent remembers |
-| `/agent-maker edit <name> <change>` | Change the schedule, task, channel, and so on |
+| `/agent-maker pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
+| `/agent-maker queue <name> [--clear]` | Show or drop waiting events |
+| `/agent-maker logs <name>` / `output <name>` / `memory <name>` | Run history, latest result, what it remembers |
+| `/agent-maker edit <name> <change>` | Change triggers, inputs, outputs, prompt, schedule, and so on |
 | `/agent-maker remove <name>` | Unregister it (asks before deleting data) |
+| `/agent-maker webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
 | `/agent-maker doctor` | Health check |
 
-To stop everything at once: `/agent-maker kill --all`, then `/agent-maker pause --all`.
+To stop everything: `kill --all`, then `pause --all`. In an agent's chat you can send `/status`, `/run`, `/stop`, `/pause`, `/resume` and `/help`.
 
-You can do the same from a terminal, without Claude:
+You can run the same commands from a terminal: `python ~/.agentskill/engine/agentctl.py status` (`python3` on macOS).
 
-```
-python ~/.agentskill/engine/agentctl.py status        # Windows
-python3 ~/.agentskill/engine/agentctl.py status       # macOS
-```
+## Channels
 
-## Setting up a message channel
+Each agent normally gets its own bot or channel. Claude asks for the credentials when you create it.
 
-Claude walks you through this when you create an agent. Here is what to have ready:
+| Channel | Send | Receive (chat with the agent) | What you need |
+|---|---|---|---|
+| Telegram | yes | yes | A bot token from [@BotFather](https://t.me/BotFather). Send the bot `/start` once. |
+| Email | yes (SMTP) | yes (IMAP, checked every minute) | For Gmail: an [app password](https://myaccount.google.com/apppasswords) |
+| Slack | yes (webhook or bot) | yes (Socket Mode) | Two-way needs a Slack app with an app token and a bot token |
+| Discord | yes (webhook or bot) | yes (gateway) | Two-way needs a bot with the Message Content intent |
+| WhatsApp | yes (Cloud API) | no | A Meta app, a permanent token and the phone number ID. Plain text is only delivered within 24h of your last message; otherwise it needs a template. |
 
-- **Telegram**: create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy the token. Send your new bot any message, so it can find your chat.
-- **WhatsApp**: a Meta developer app with the WhatsApp product. You need a **permanent** access token (System User), the phone number ID and your number. Meta only delivers plain messages within 24h of your last message to the business number. Agents that run less often need an approved message template.
-- **Email (Gmail)**: an [app password](https://myaccount.google.com/apppasswords). This needs 2-step verification.
-- **Discord**: Server settings, then Integrations, then Webhooks, then New webhook, then Copy URL.
-- **Slack**: create an app with an Incoming Webhook and copy the URL.
-
-Tokens are stored only in `~/.agentskill/config/` on your computer.
+Tokens are stored only in `~/.agentskill/config/` on your computer. Agents only accept chat messages from you: your Telegram chat, your email address, or your Slack/Discord user ID.
 
 ## How it works
 
 ```
 ~/.agentskill/
-  engine/              stable copy of the engine that the OS jobs call
-  agents/<name>/       agent.json, memory.md, script.py, runs.jsonl, runs/<time>/output.md
+  engine/              stable copy of the engine used by the OS jobs and the hub
+  agents/<name>/       agent.json, memory.md, script.py, runs.jsonl, threads/, data/ (logs), runs/<time>/
+  queue/<name>/        waiting events (one JSON file each)
   shared/memory.md     memory shared by all agents
-  config/              channels.json and auth.json (secrets), settings.json
+  config/              channels.json, auth.json, webhooks.json (secrets), settings.json
   logs/engine.log
 ```
 
-- **Windows**: one Task Scheduler task per agent in the `\AgentSkill\` folder (open `taskschd.msc` to see them). Inevitable agents use *Run task as soon as possible after a scheduled start is missed*.
-- **macOS**: one LaunchAgent per agent, `~/Library/LaunchAgents/com.agentskill.<name>.plist`. `com.agentskill.reconcile` runs at login to catch up after a shutdown.
-- Each run executes the agent's script, then, if needed, `claude -p` with a per-agent tool allowlist (`--permission-mode dontAsk`). Claude also gets a small built-in MCP server for messaging and memory. Each run's prompt, output and raw result are saved in `runs/<time>/`.
+- **Schedule triggers** are real OS jobs: Task Scheduler tasks in `\AgentSkill\`, or LaunchAgents `com.agentskill.<name>`. They fire even if the hub isn't running.
+- **The hub** starts at login. On macOS, launchd keeps it alive. It runs the message listeners, the folder watcher and the webhook server on `127.0.0.1:8787`, starts agents with queued events, and logs missed runs after sleep. It restarts itself when the config or the engine changes.
+- **A run** takes one event: the engine gathers the inputs, runs the script, then, only if needed, runs `claude -p` with the agent's tool allowlist (`--permission-mode dontAsk`) and a built-in MCP server (messaging, memory, emitting items, pinging agents, proposals). Then it dispatches the outputs. Each run's event, inputs, prompt and output are saved in `runs/<time>/`.
 
 ### Limits
 
-- Jobs run only while you are logged in, because Claude's login belongs to your user account. A run missed for that reason happens right after login if the agent is inevitable.
-- macOS can't wake the computer to run a job without admin rights (`wake_to_run` is Windows-only).
+- Agents run only while you are logged in, because Claude's login belongs to your user account. Missed inevitable runs happen right after you log in.
+- WhatsApp is send-only, and the Slack/Discord listeners need the `websocket-client` package.
+- macOS can't wake the computer for a job without admin rights (`wake_to_run` is Windows-only).
 - Linux is not supported yet.
 
 ## Uninstall
 
 ```
-/agent-maker kill --all
-/agent-maker remove <name> --delete-data       (for each agent)
+/agent-maker teardown                       # stops all runs and the hub, removes every OS job
 claude plugin uninstall agent-maker@agent-maker
 ```
 
-Then remove the login/wake job, and delete `~/.agentskill` if you want to remove everything:
-
-- **Windows**: `schtasks /Delete /TN "\AgentSkill\_reconcile" /F`
-- **macOS**: `launchctl bootout gui/$(id -u)/com.agentskill.reconcile && rm ~/Library/LaunchAgents/com.agentskill.reconcile.plist`
+Your agents and settings stay in `~/.agentskill`. Delete that folder to remove everything, or run `/agent-maker setup` to bring it all back.
