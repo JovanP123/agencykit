@@ -1,11 +1,11 @@
 ---
-name: agency
+name: agencykit
 description: Create and manage agents that run on this computer as OS-level jobs (Windows Task Scheduler or macOS launchd) plus an always-on hub. Each agent has triggers (schedule, another agent's ping, a chat message, a new file, login, webhook), inputs (URLs, RSS, folders, other agents' logs, Google Sheets) and outputs (Telegram/WhatsApp/email/Slack/Discord, other agents, folders, logs, Sheets/Docs), with refined memory and human-in-the-loop approvals. Use when the user wants to make, wire, schedule, edit, list, run, stop, pause, resume or delete an agent or automated pipeline ("make an agent that every Monday at 9...", "when news-scraper finds something, wake script-maker", "what agents are running", "kill my news agent").
 argument-hint: "[status|graph|run|kill|pause|resume|queue|logs|output|memory|remove|doctor|setup] [name|--all]  or describe a new agent"
 allowed-tools: Bash(python "${CLAUDE_SKILL_DIR}/engine/agency.py" *) Bash(python3 "${CLAUDE_SKILL_DIR}/engine/agency.py" *)
 ---
 
-# Agency
+# agencykit
 
 An agent is **triggers, then inputs, then the agent, then outputs**, and each part can be a list. Agents run on this computer even when Claude Code is closed. Each agent scripts what can be scripted and uses Claude (`claude -p`, headless) only for judgment. Agents keep a refined memory and can talk with the user.
 

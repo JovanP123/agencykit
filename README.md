@@ -1,4 +1,4 @@
-# agency
+# agencykit
 
 A Claude Code plugin for building agents that live on your computer. Each agent is
 
@@ -33,7 +33,7 @@ Examples:
 |---|---|---|
 | Claude Code | installed and logged in | same |
 | Python | 3.9+ as `python` (python.org or Miniconda) | 3.9+ as `python3` (Xcode CLT or Homebrew) |
-| Optional | `websocket-client` for two-way Slack/Discord, `google-api-python-client google-auth` for Google, and `cloudflared` for a public webhook URL. `/agency deps` installs the Python packages. | same |
+| Optional | `websocket-client` for two-way Slack/Discord, `google-api-python-client google-auth` for Google, and `cloudflared` for a public webhook URL. `/agencykit deps` installs the Python packages. | same |
 
 Agent runs that use Claude are billed to **your own** Claude subscription or API key.
 
@@ -43,13 +43,13 @@ In Claude Code:
 
 ```
 /plugin marketplace add JovanP123/agencykit
-/plugin install agency@agencykit
+/plugin install agencykit@agencykit
 ```
 
 Run `/reload-plugins` (or restart Claude Code), then:
 
 ```
-/agency setup
+/agencykit setup
 ```
 
 Setup installs the engine in `~/.agency` and registers a login job. It also starts the **hub**, a small background process that listens for messages, files and webhooks.
@@ -63,23 +63,23 @@ python ~/.agency/engine/agency.py auth set-token   # Windows; macOS: python3 ...
 
 If you use an API key instead, run `auth set-api-key`.
 
-> If `/agency` is not recognized, use the full name `/agency:agency`.
+> If `/agencykit` is not recognized, use the full name `/agencykit:agencykit`.
 
 ### Update
 
 ```
 claude plugin marketplace update agencykit
-claude plugin update agency@agencykit
+claude plugin update agencykit@agencykit
 ```
 
-Then run `/agency setup` again. Your agents, memories and channels in `~/.agency` are not touched.
+Then run `/agencykit setup` again. Your agents, memories and channels in `~/.agency` are not touched.
 
 ## Usage
 
 Describe what you want:
 
 ```
-/agency every weekday at 8:00 check these feeds: <urls>. Log every new story, and send me the
+/agencykit every weekday at 8:00 check these feeds: <urls>. Log every new story, and send me the
              5 best on Telegram so I can pick which ones go to a script-writing agent.
              Inevitable. Here's the bot token: ...
 ```
@@ -88,17 +88,17 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 
 | Command | What it does |
 |---|---|
-| `/agency` or `status` | Panel: every agent's state (RUNNING, ready, paused), triggers, queue, next and last run, outputs, and the hub |
-| `/agency graph` | How agents, channels, inputs and outputs connect |
-| `/agency run <name> [input]` | Run now, optionally with an input payload |
-| `/agency kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
-| `/agency pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
-| `/agency queue <name> [--clear]` | Show or drop waiting events |
-| `/agency logs <name>` / `output <name>` / `memory <name>` | Run history, latest result, what it remembers |
-| `/agency edit <name> <change>` | Change triggers, inputs, outputs, prompt, schedule, and so on |
-| `/agency remove <name>` | Unregister it (asks before deleting data) |
-| `/agency webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
-| `/agency doctor` | Health check |
+| `/agencykit` or `status` | Panel: every agent's state (RUNNING, ready, paused), triggers, queue, next and last run, outputs, and the hub |
+| `/agencykit graph` | How agents, channels, inputs and outputs connect |
+| `/agencykit run <name> [input]` | Run now, optionally with an input payload |
+| `/agencykit kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
+| `/agencykit pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
+| `/agencykit queue <name> [--clear]` | Show or drop waiting events |
+| `/agencykit logs <name>` / `output <name>` / `memory <name>` | Run history, latest result, what it remembers |
+| `/agencykit edit <name> <change>` | Change triggers, inputs, outputs, prompt, schedule, and so on |
+| `/agencykit remove <name>` | Unregister it (asks before deleting data) |
+| `/agencykit webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
+| `/agencykit doctor` | Health check |
 
 To stop everything: `kill --all`, then `pause --all`. In an agent's chat you can send `/status`, `/run`, `/stop`, `/pause`, `/resume` and `/help`.
 
@@ -144,11 +144,11 @@ Tokens are stored only in `~/.agency/config/` on your computer. Agents only acce
 ## Uninstall
 
 ```
-/agency teardown                       # stops all runs and the hub, removes every OS job
-claude plugin uninstall agency@agencykit
+/agencykit teardown                       # stops all runs and the hub, removes every OS job
+claude plugin uninstall agencykit@agencykit
 ```
 
-Your agents and settings stay in `~/.agency`. Delete that folder to remove everything, or run `/agency setup` to bring it all back.
+Your agents and settings stay in `~/.agency`. Delete that folder to remove everything, or run `/agencykit setup` to bring it all back.
 
 ## License
 
