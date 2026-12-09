@@ -42,7 +42,7 @@ Agent runs that use Claude are billed to **your own** Claude subscription or API
 In Claude Code:
 
 ```
-/plugin marketplace add GITHUB_USER/agency
+/plugin marketplace add JovanP123/agency
 /plugin install agency@agency
 ```
 
