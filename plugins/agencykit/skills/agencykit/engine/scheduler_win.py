@@ -8,15 +8,19 @@
 """
 from __future__ import annotations
 
+import csv
 import datetime as dt
-import json
 import os
 import subprocess
 import tempfile
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 import core
+
+
+def escape(s: str) -> str:
+    # xml.sax.saxutils.escape pulls in urllib/http (~130 ms per CLI call)
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 DAY_TAGS = {"MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday", "THU": "Thursday",
             "FRI": "Friday", "SAT": "Saturday", "SUN": "Sunday"}
@@ -156,20 +160,15 @@ def set_enabled(cfg: dict) -> None:
 
 
 def task_info() -> dict[str, dict]:
-    """Registered tasks in \\Agency\\ with state and next run time."""
-    ps = (
-        f"Get-ScheduledTask -TaskPath '\\{core.TASK_FOLDER}\\' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-        "$i = $_ | Get-ScheduledTaskInfo; [pscustomobject]@{ name=$_.TaskName; state=[string]$_.State; "
-        "next=if($i.NextRunTime){$i.NextRunTime.ToString('s')}else{$null}; "
-        "last=if($i.LastRunTime -and $i.LastRunTime.Year -gt 2000){$i.LastRunTime.ToString('s')}else{$null}; "
-        "result=$i.LastTaskResult } } | ConvertTo-Json -Compress"
-    )
-    p = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                       creationflags=NO_WINDOW)
-    out = p.stdout.strip()
-    if not out:
-        return {}
-    data = json.loads(out)
-    if isinstance(data, dict):
-        data = [data]
-    return {d["name"]: {**d, "registered": True} for d in data}
+    """Registered tasks in \\Agency\\. Uses schtasks (~0.1 s), not PowerShell's ScheduledTasks
+    module (~2 s). Columns: path, next run, status; the last two are localized text."""
+    p = subprocess.run(["schtasks", "/Query", "/TN", f"\\{core.TASK_FOLDER}\\", "/FO", "CSV", "/NH"],
+                       capture_output=True, text=True, creationflags=NO_WINDOW)
+    if p.returncode != 0:
+        return {}  # folder missing: nothing registered
+    tasks = {}
+    for row in csv.reader(p.stdout.splitlines()):
+        if len(row) >= 3 and row[0].startswith("\\"):
+            name = row[0].rsplit("\\", 1)[-1]
+            tasks[name] = {"name": name, "next": row[1], "state": row[2], "registered": True}
+    return tasks

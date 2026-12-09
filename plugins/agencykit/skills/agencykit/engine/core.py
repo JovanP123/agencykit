@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
