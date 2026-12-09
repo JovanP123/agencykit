@@ -14,6 +14,9 @@
 
 Also: ak.send(text, channel=None), ak.memory(), ak.set_memory(text), ak.shared(), ak.set_shared(text),
 ak.missed_runs(), ak.trigger_type(), ak.agent_dir(), ak.run_dir(), ak.config(), ak.read_log(log, agent=None).
+Trigger table: ak.trigger_table(agent=None), ak.schedule_at(when, payload=None, agent=None),
+ak.edit_triggers(add=None, remove=None, agent=None). Editing another agent (or yourself) needs your
+name in its trigger_editors.
 
 The runner puts the engine folder on PYTHONPATH, so `import agencykit` just works.
 """
@@ -104,6 +107,24 @@ def propose(agent: str, items: list, question: str) -> None:
 def read_log(log: str, agent: str | None = None, last: int = 50) -> list[dict]:
     recs, _ = io_outputs.read_log(agent or _NAME, log, 0, limit=last)
     return recs
+
+
+def trigger_table(agent: str | None = None) -> str:
+    return _tools().call("trigger_table", {"agent": agent})
+
+
+def edit_triggers(add: list | None = None, remove: list | None = None, agent: str | None = None) -> str:
+    """Add schedule rows and/or remove rows by number. Returns the new table."""
+    return _tools().call("edit_trigger_table", {"agent": agent, "add": add, "remove": remove})
+
+
+def schedule_at(when, payload=None, agent: str | None = None) -> str:
+    """Run once at `when` (a datetime or "YYYY-MM-DDTHH:MM", local time), with `payload` as the input."""
+    at = when.strftime("%Y-%m-%dT%H:%M") if hasattr(when, "strftime") else str(when)
+    row = {"type": "schedule", "at": at}
+    if payload is not None:
+        row["payload"] = payload
+    return edit_triggers(add=[row], agent=agent)
 
 
 def _write_handoff(data: dict) -> None:

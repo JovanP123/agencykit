@@ -281,6 +281,15 @@ def _execute(name: str, event: dict) -> int:
         info["scheduled_for"] = core.iso(slot)
         state["last_slot_handled"] = core.iso(slot)  # claim it now: a crash or kill must not re-run it
         core.save_state(name, state)
+        payloads = core.at_payloads(sched, pending)  # one-off rows can carry the run's input
+        if payloads and event.get("payload") is None:
+            event["payload"] = payloads[0] if len(payloads) == 1 else payloads
+        if any(e.get("at") for e in sched):  # move later one-off times up into the OS job
+            try:
+                from scheduler import install_agent
+                install_agent(cfg)
+            except Exception:
+                core.log_exception(f"re-register {name}")
 
     run_dir = core.agent_dir(name) / "runs" / f"{started:%Y%m%d-%H%M%S}-{event.get('id', 'x')[:4]}"
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -20,7 +20,7 @@ ALIASES = {"list": "status", "ls": "status", "stop": "kill", "disable": "pause",
 DIRECT = {"status", "graph", "kill", "pause", "resume", "queue", "output", "memory", "doctor", "webhook",
           "namespaces", "ns"}
 HELP = ("commands: [--ns <namespace>] status | graph | namespaces | run <name> [input] | kill/pause/resume <name>|--all | queue <name> [--clear] | "
-        "logs <name> [n] | output/memory <name> | remove <name> | doctor   (or describe a new agent)")
+        "logs <name> [n] | triggers <name> | output/memory <name> | remove <name> | doctor   (or describe a new agent)")
 
 
 def plan(rest: str):
@@ -46,6 +46,8 @@ def _plan(words: list):
     cmd, args = ALIASES.get(words[0].lower(), words[0].lower()), words[1:]
     if cmd in DIRECT:
         return [cmd, *args]
+    if cmd in ("triggers", "trigger-table") and len(args) == 1:  # showing it; edits go to Claude
+        return ["triggers", args[0]]
     if cmd == "auth" and args == ["status"]:
         return ["auth", "status"]
     if cmd == "logs" and 1 <= len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):

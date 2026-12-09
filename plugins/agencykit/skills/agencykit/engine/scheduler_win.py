@@ -48,6 +48,9 @@ def _calendar_triggers(schedule: list[dict]) -> str:
     today = dt.date.today().isoformat()
     out = []
     for e in schedule:
+        if e.get("at"):  # one-off time
+            out.append(f"<TimeTrigger><StartBoundary>{e['at']}:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>")
+            continue
         if e.get("every_minutes"):  # repeats all day, aligned to midnight like the engine's slot math
             out.append(f"<TimeTrigger><StartBoundary>{today}T00:00:00</StartBoundary><Enabled>true</Enabled>"
                        f"<Repetition><Interval>PT{e['every_minutes']}M</Interval><StopAtDurationEnd>false</StopAtDurationEnd>"
@@ -118,8 +121,8 @@ def _register(path: str, xml: str) -> None:
 
 
 def install_agent(cfg: dict) -> None:
-    sched = core.schedule_of(cfg)
-    if not sched:  # no clock trigger: the hub and the queue handle this agent
+    sched = core.os_schedule(core.schedule_of(cfg))
+    if not sched:  # no clock trigger (or only past one-off times): the hub and the queue handle this agent
         uninstall(cfg["name"])
         return
     xml = _xml(
@@ -157,7 +160,7 @@ def uninstall(name: str) -> bool:
 
 
 def set_enabled(cfg: dict) -> None:
-    if not core.schedule_of(cfg):
+    if not core.os_schedule(core.schedule_of(cfg)):
         return
     flag = "/ENABLE" if cfg["enabled"] else "/DISABLE"
     p = subprocess.run(["schtasks", "/Change", "/TN", task_path(cfg["name"]), flag],

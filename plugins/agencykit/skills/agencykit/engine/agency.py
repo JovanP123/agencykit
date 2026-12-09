@@ -9,6 +9,9 @@
   graph                               how agents, channels and outputs are wired together
   new <name> [--script py|ps1|js|sh]  scaffold an agent folder
   install <name> | --all              validate and (re)register (schedule -> OS job; the rest -> hub)
+  triggers <name>                     the agent's trigger table (numbered rows)
+  triggers <name> add <json> | remove <n> [n ...] | at <YYYY-MM-DDTHH:MM> [--payload X]
+                                      edit it; the OS job is re-registered
   run <name> [--bg] [--input X]       run now (queued if busy); --input becomes the trigger payload
   ping <name> --payload X [--from A]  queue a run as if agent A pinged it
   kill <name> | --all                 stop a run in progress (alias: stop)
@@ -316,6 +319,28 @@ def cmd_run(a) -> None:
         if r.get("run_dir") and out.exists():
             print("--- output ---\n" + out.read_text(encoding="utf-8"))
     sys.exit(code)
+
+
+def cmd_triggers(a) -> None:
+    cfg = core.load_agent(a.name)
+    try:
+        if a.action == "add":
+            if not a.args:
+                sys.exit("give a row as JSON, e.g. '{\"type\": \"schedule\", \"time\": \"09:00\"}'")
+            row = json.loads(" ".join(a.args))
+            cfg = core.edit_triggers(a.name, add=row if isinstance(row, list) else [row])
+        elif a.action == "remove":
+            cfg = core.edit_triggers(a.name, remove=[int(n) for n in a.args])
+        elif a.action == "at":
+            if not a.args:
+                sys.exit("give a time: YYYY-MM-DDTHH:MM (local)")
+            row = {"type": "schedule", "at": a.args[0]}
+            if a.payload is not None:
+                row["payload"] = _parse_value(a.payload)
+            cfg = core.edit_triggers(a.name, add=[row])
+    except (ValueError, json.JSONDecodeError) as e:
+        sys.exit(f"not changed: {e}")
+    print(core.trigger_table(cfg))
 
 
 def cmd_ping(a) -> None:
@@ -740,6 +765,9 @@ def main() -> None:
     p = sub.add_parser("ping"); p.add_argument("name"); p.add_argument("--payload", required=True)
     p.add_argument("--from", dest="source"); p.add_argument("--each", action="store_true",
                                                              help="a JSON list starts one run per element")
+    p = sub.add_parser("triggers", aliases=["trigger-table"]); p.add_argument("name")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "add", "remove", "at"])
+    p.add_argument("args", nargs="*"); p.add_argument("--payload")
     p = sub.add_parser("queue"); p.add_argument("name"); p.add_argument("--clear", action="store_true")
     p = sub.add_parser("remove", aliases=["delete"]); p.add_argument("name"); p.add_argument("--delete-data", action="store_true")
     p = sub.add_parser("logs"); p.add_argument("name"); p.add_argument("-n", type=int, default=10)
@@ -764,7 +792,7 @@ def main() -> None:
     sub.add_parser("teardown")
     a = ap.parse_args()
 
-    canon = {"ns": "namespaces", "list": "status", "ls": "status", "stop": "kill", "disable": "pause", "enable": "resume", "delete": "remove"}
+    canon = {"trigger-table": "triggers", "ns": "namespaces", "list": "status", "ls": "status", "stop": "kill", "disable": "pause", "enable": "resume", "delete": "remove"}
     handlers = {
         "setup": cmd_setup, "status": cmd_status, "graph": cmd_graph, "new": cmd_new, "install": cmd_install,
         "kill": cmd_kill, "pause": lambda a: cmd_set_enabled(a, False), "resume": lambda a: cmd_set_enabled(a, True),
@@ -772,7 +800,7 @@ def main() -> None:
         "output": cmd_output, "memory": cmd_memory, "hub": cmd_hub, "login": cmd_login, "reconcile": cmd_reconcile,
         "drain": cmd_drain, "channels": cmd_channels, "webhook": cmd_webhook, "tunnel": cmd_tunnel,
         "google": cmd_google, "deps": cmd_deps, "auth": cmd_auth, "doctor": cmd_doctor, "teardown": cmd_teardown,
-        "namespaces": cmd_namespaces,
+        "namespaces": cmd_namespaces, "triggers": cmd_triggers,
     }
     cmd = canon.get(a.cmd, a.cmd)
     if not core.DEFAULT_NS and not core.HOME.exists() and cmd not in ("setup", "namespaces"):

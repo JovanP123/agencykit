@@ -111,6 +111,7 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 | `/agencykit kill <name>` / `kill --all` | Stop a run in progress (script and Claude) |
 | `/agencykit pause <name>` / `resume <name>` / `--all` | Stop or restart runs. Events wait in the queue while an agent is paused. |
 | `/agencykit queue <name> [--clear]` | Show or drop waiting events |
+| `/agencykit triggers <name>` | The agent's trigger table: every row that wakes it, the next run, and who may edit it |
 | `/agencykit logs <name>` / `output <name>` / `memory <name>` | Run history, latest result, what it remembers |
 | `/agencykit edit <name> <change>` | Change triggers, inputs, outputs, prompt, schedule, and so on |
 | `/agencykit remove <name>` | Unregister it (asks before deleting data) |
@@ -121,6 +122,18 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 The simple commands (`status`, `graph`, `run`, `kill`, `pause`, `resume`, `queue`, `logs`, `output`, `memory`, `webhook`, `doctor`) run instantly: a plugin hook runs them directly and shows the output, without asking Claude. Anything that needs judgment or a confirmation (creating, editing, `remove`, `teardown`, channels) goes to Claude. On Windows the hook needs Git Bash, which Claude Code normally uses already.
 
 To stop everything: `kill --all`, then `pause --all`. In an agent's chat you can send `/status`, `/run`, `/stop`, `/pause`, `/resume` and `/help`.
+
+### The trigger table
+
+An agent's triggers form its **trigger table**. You can change it by asking Claude ("move the quiz to 7:30", "add a one-off run on Friday at 9") or from a terminal: `triggers <name> at 2026-12-12T09:00 --payload '{...}'`, `triggers <name> add '<row>'`, `triggers <name> remove <n>`.
+
+Agents can edit it too. An agent may change the schedule rows of any agent that lists it in `trigger_editors`, including itself. For example, a quiz agent that follows active recall books each next review itself with a growing interval, and the review's card is the run's input:
+
+```json
+"inevitable": true,
+"trigger_editors": ["quizer"],
+"triggers": [{"type": "schedule", "at": "2026-12-12T09:00", "payload": {"card": "...", "interval_days": 1}}]
+```
 
 ### Namespaces
 

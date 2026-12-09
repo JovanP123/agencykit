@@ -55,6 +55,19 @@ TOOLS = [
      "description": "Replace your memory.md with a refined version: a compact, current description, not a log. "
                     "Merge new facts in, drop stale ones, stay under the word limit.",
      "inputSchema": _schema({"content": {"type": "string"}}, ["content"])},
+    {"name": "trigger_table",
+     "description": "Show an agent's trigger table (yours by default): the numbered rows that decide when it "
+                    "runs, the next scheduled run, and who may edit it.",
+     "inputSchema": _schema({"agent": {"type": "string"}})},
+    {"name": "edit_trigger_table",
+     "description": "Change when an agent runs (yours by default; allowed only if that agent lists you in its "
+                    "trigger_editors). `remove` takes row numbers from trigger_table. `add` takes schedule rows: "
+                    "{\"type\": \"schedule\", \"at\": \"YYYY-MM-DDTHH:MM\", \"payload\": ...} runs once at that "
+                    "local time with payload as its input (e.g. spaced repetition: which card to review); "
+                    "{\"type\": \"schedule\", \"time\": \"HH:MM\", \"days\": \"daily\" | [\"MON\", ...]} repeats; "
+                    "{\"type\": \"schedule\", \"every_minutes\": N}. Returns the new table.",
+     "inputSchema": _schema({"agent": {"type": "string"}, "add": {"type": "array", "items": ANY},
+                             "remove": {"type": "array", "items": {"type": "integer"}}})},
     {"name": "read_shared_memory", "description": "Read the memory shared by all agents.", "inputSchema": _schema({})},
     {"name": "update_shared_memory",
      "description": f"Replace the shared memory with a refined version; keep other agents' facts unless stale. "
@@ -154,6 +167,12 @@ class Tools:
         if name == "update_memory":
             core.write_memory(a["name"], args["content"], a["memory_max_words"])
             return "memory updated"
+        if name == "trigger_table":
+            return core.trigger_table(core.load_agent(args.get("agent") or a["name"]))
+        if name == "edit_trigger_table":
+            target = args.get("agent") or a["name"]
+            cfg = core.edit_triggers(target, add=args.get("add"), remove=args.get("remove"), editor=a["name"])
+            return core.trigger_table(cfg)
         if name == "read_shared_memory":
             return core.read_shared() or "(shared memory is empty)"
         if name == "update_shared_memory":

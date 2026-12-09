@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -72,6 +72,8 @@ DEFAULTS: dict = {
     "inevitable": False,
     # what wakes the agent; any number of:
     #   {"type": "schedule", "days": "daily" | ["MON", ...], "time": "HH:MM"}
+    #   {"type": "schedule", "every_minutes": 15}
+    #   {"type": "schedule", "at": "2026-12-12T09:00", "payload": ...}   once; payload becomes the input
     #   {"type": "agent", "from": "<agent>"}            woken by that agent's output (see outputs)
     #   {"type": "message", "channel": "<channel>"}     you write to it (telegram, email, slack, discord)
     #   {"type": "file", "path": "<folder>", "pattern": "*.mp4", "recursive": false}
@@ -107,6 +109,9 @@ DEFAULTS: dict = {
     "max_turns": 40,
     "max_budget_usd": None,
     "wake_to_run": False,
+    # agents that may edit this agent's schedule rows in its trigger table (its own name lets it
+    # reschedule itself, e.g. spaced repetition); the user can always edit it
+    "trigger_editors": [],
 }
 
 
@@ -264,11 +269,14 @@ def outputs_of(cfg: dict, kind: str) -> list[dict]:
 
 
 def schedule_of(cfg: dict) -> list[dict]:
-    """Schedule entries: {"days", "time"} for clock times, {"every_minutes": n} for intervals."""
+    """Schedule entries: {"days", "time"} for clock times, {"every_minutes": n} for intervals,
+    {"at": "YYYY-MM-DDTHH:MM", "payload"} for one-off times."""
     out = []
     for t in triggers_of(cfg, "schedule"):
         if t.get("every_minutes"):
             out.append({"every_minutes": int(t["every_minutes"])})
+        elif t.get("at"):
+            out.append({"at": t["at"], "payload": t.get("payload")})
         else:
             out.append({"days": t.get("days", "daily"), "time": t["time"]})
     return out
@@ -310,6 +318,8 @@ def validate_agent(cfg: dict) -> list[str]:
             errs.append("script/hybrid agents need a script file")
         elif not (agent_dir(cfg["name"]) / cfg["script"]).exists():
             errs.append(f"script file not found: {cfg['script']}")
+    if not isinstance(cfg.get("trigger_editors"), list):
+        errs.append("trigger_editors must be a list of agent names")
     if not cfg["triggers"]:
         errs.append("no triggers: the agent would only run manually (add at least one)")
     channels = channels_config()
@@ -323,6 +333,9 @@ def validate_agent(cfg: dict) -> list[str]:
             if not isinstance(n, int) or not 1 <= n <= 1440 or 1440 % n:
                 errs.append(f"triggers[{i}].every_minutes must be a whole number of minutes that divides a day "
                             "(1, 2, 3, 5, 10, 15, 20, 30, 60, 120, ... 1440)")
+        elif k == "schedule" and t.get("at") is not None:
+            if not _parse_at(t["at"]):
+                errs.append(f"triggers[{i}].at must be a local date and time, YYYY-MM-DDTHH:MM")
         elif k == "schedule":
             if not TIME_RE.match(str(t.get("time", ""))):
                 errs.append(f"triggers[{i}].time must be HH:MM (24h) (or use every_minutes)")
@@ -389,13 +402,23 @@ def _can_receive(ch: dict) -> bool:
 
 def describe_schedule(schedule: list[dict]) -> str:
     parts = []
+    ats = sorted(_parse_at(e["at"]) for e in schedule if e.get("at"))
+    upcoming = [t for t in ats if t > now()]
     for e in schedule:
+        if e.get("at"):
+            continue
         if e.get("every_minutes"):
             n = e["every_minutes"]
             parts.append(f"every {n} min" if n < 60 or n % 60 else f"every {n // 60} h")
             continue
         days = e.get("days", "daily")
         parts.append(f"{'daily' if days == 'daily' else ','.join(days)} {e['time']}")
+    if len(upcoming) == 1:
+        parts.append(f"once {upcoming[0]:%a %d %b %H:%M}")
+    elif upcoming:
+        parts.append(f"{len(upcoming)} one-off times, next {upcoming[0]:%a %d %b %H:%M}")
+    elif ats:
+        parts.append("one-off times all past")
     return "; ".join(parts)
 
 
@@ -431,12 +454,13 @@ def describe_outputs(cfg: dict) -> str:
 
 def slots_between(schedule: list[dict], start: dt.datetime, end: dt.datetime) -> list[dt.datetime]:
     """Scheduled times t with start < t <= end, sorted."""
-    out = set()
+    out = {t for t in at_slots(schedule) if start < t <= end}
     day = start.date()
-    while day <= end.date():
+    recurring = [e for e in schedule if not e.get("at")]
+    while recurring and day <= end.date():
         wd = DAYS[day.weekday()]
         midnight = dt.datetime.combine(day, dt.time())
-        for e in schedule:
+        for e in recurring:
             if e.get("every_minutes"):  # aligned to midnight: 00:00, 00:02, 00:04, ...
                 step = e["every_minutes"]
                 first = max(0, int((start - midnight).total_seconds() // 60 // step))
@@ -459,14 +483,132 @@ def slots_between(schedule: list[dict], start: dt.datetime, end: dt.datetime) ->
     return sorted(out)
 
 
+def _parse_at(v) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(str(v)).replace(second=0, microsecond=0, tzinfo=None)
+    except ValueError:
+        return None
+
+
+def at_slots(schedule: list[dict]) -> list[dt.datetime]:
+    """The one-off times of a schedule, sorted."""
+    return sorted({t for e in schedule if e.get("at") and (t := _parse_at(e["at"]))})
+
+
 def latest_slot(schedule: list[dict], at: dt.datetime) -> dt.datetime | None:
     s = slots_between(schedule, at - dt.timedelta(days=8), at)
-    return s[-1] if s else None
+    past = [t for t in at_slots(schedule) if t <= at]  # one-off times can be further back
+    best = max(s[-1:] + past[-1:], default=None)
+    return best
 
 
 def next_slot(schedule: list[dict], at: dt.datetime) -> dt.datetime | None:
     s = slots_between(schedule, at, at + dt.timedelta(days=8))
-    return s[0] if s else None
+    later = [t for t in at_slots(schedule) if t > at]  # one-off times can be further ahead
+    return min(s[:1] + later[:1], default=None)
+
+
+def at_payloads(schedule: list[dict], slots: list[dt.datetime]) -> list:
+    """Payloads of the one-off rows that fall on these slots."""
+    want = set(slots)
+    return [e["payload"] for e in schedule
+            if e.get("at") and e.get("payload") is not None and _parse_at(e["at"]) in want]
+
+
+# ---------------------------------------------------------------- trigger table
+# An agent's triggers, shown and edited as one numbered table. The user may change any row;
+# an agent may change only the schedule rows of agents that list it in trigger_editors.
+
+MAX_ONE_OFF = 200  # pending one-off rows per agent
+OS_ONE_OFF = 40  # one-off times registered with the OS at once (Task Scheduler allows 48 triggers);
+                 # the runner re-registers after each scheduled run, so later ones move up
+
+
+def os_schedule(schedule: list[dict]) -> list[dict]:
+    """The entries to register with the OS: every recurring one, and the next one-off times."""
+    rec = [e for e in schedule if not e.get("at")]
+    soon = [t for t in at_slots(schedule) if t > now()][:max(0, OS_ONE_OFF - len(rec))]
+    return rec + [{"at": f"{t:%Y-%m-%dT%H:%M}"} for t in soon]
+
+
+def _when(t: dict) -> str:
+    k = t.get("type")
+    if k == "schedule":
+        if t.get("at"):
+            d = _parse_at(t["at"])
+            return f"once {d:%a %d %b %Y %H:%M}" + (" (past)" if d and d <= now() else "") if d else str(t["at"])
+        return describe_schedule(schedule_of({"triggers": [t]}))
+    if k == "agent":
+        return f"ping from {t.get('from') or 'any agent'}"
+    if k == "message":
+        return f"message on {t.get('channel')}"
+    if k == "file":
+        return f"file {t.get('pattern', '*')} in {t.get('path')}"
+    return k or "?"
+
+
+def trigger_table(cfg: dict) -> str:
+    rows = [("#", "TYPE", "WHEN", "PAYLOAD")]
+    for i, t in enumerate(cfg["triggers"], 1):
+        p = t.get("payload")
+        rows.append((str(i), t.get("type", "?"), _when(t),
+                     "" if p is None else json.dumps(p, ensure_ascii=False)[:60]))
+    w = [max(len(r[c]) for r in rows) for c in range(4)]
+    lines = [f"trigger table of {cfg['name']}" + (" (inevitable)" if cfg["inevitable"] else "")]
+    lines += ["  ".join(c.ljust(x) for c, x in zip(r, w)).rstrip() for r in rows]
+    nxt = next_slot(schedule_of(cfg), now())
+    if nxt:
+        lines.append(f"next scheduled run: {nxt:%a %d %b %Y %H:%M}")
+    eds = cfg.get("trigger_editors") or []
+    lines.append("editable by: you" + (", " + ", ".join(eds) if eds else ""))
+    return "\n".join(lines)
+
+
+def edit_triggers(name: str, add: list | None = None, remove: list | None = None,
+                  editor: str | None = None) -> dict:
+    """Change an agent's trigger table and re-register its OS job. `remove` takes row numbers
+    from the table (before `add` is applied). `editor` is the agent making the change, or None
+    for the user. One-off rows whose time has passed and was handled are dropped. Returns the config."""
+    cfg = load_agent(name)
+    add = [add] if isinstance(add, dict) else list(add or [])
+    remove = sorted({int(n) for n in (remove or [])}, reverse=True)
+    if editor is not None:
+        if editor not in (cfg.get("trigger_editors") or []):
+            raise ValueError(f"agent '{editor}' may not edit {name}'s trigger table "
+                             f"(it is not in {name}'s trigger_editors)")
+        bad = [t for t in add if not isinstance(t, dict) or t.get("type") != "schedule"]
+        bad += [n for n in remove if 1 <= n <= len(cfg["triggers"])
+                and cfg["triggers"][n - 1].get("type") != "schedule"]
+        if bad:
+            raise ValueError("agents may only add or remove schedule rows")
+    trig = list(cfg["triggers"])
+    for n in remove:
+        if not 1 <= n <= len(trig):
+            raise ValueError(f"no row {n}; the table has {len(trig)} rows")
+        del trig[n - 1]
+    for t in add:
+        if not isinstance(t, dict) or not t.get("type"):
+            raise ValueError(f"a row needs a type: {t}")
+        t = dict(t)
+        if t.get("at"):
+            d = _parse_at(t["at"])
+            if not d:
+                raise ValueError(f"bad time {t['at']!r}; use YYYY-MM-DDTHH:MM (local time)")
+            t["at"] = f"{d:%Y-%m-%dT%H:%M}"
+        trig.append(t)
+    handled = parse_iso(load_state(name).get("last_slot_handled")) or now()
+    trig = [t for t in trig if not (t.get("type") == "schedule" and t.get("at")
+                                    and (_parse_at(t["at"]) or now()) <= min(handled, now()))]
+    if sum(1 for t in trig if t.get("type") == "schedule" and t.get("at")) > MAX_ONE_OFF:
+        raise ValueError(f"too many one-off times (max {MAX_ONE_OFF} pending)")
+    new = {**cfg, "triggers": trig}
+    errs = validate_agent(new)
+    if errs:
+        raise ValueError("; ".join(errs))
+    save_agent(name, new)
+    from scheduler import install_agent
+    install_agent(new)
+    return new
 
 
 # ---------------------------------------------------------------- state and run log

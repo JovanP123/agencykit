@@ -1,6 +1,6 @@
 {
   "name": "agencykit",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Agents that live on your computer: triggers (schedule, other agents, chat messages, files, login, webhooks) -> inputs -> script + Claude -> outputs (Telegram, WhatsApp, email, Slack, Discord, other agents, folders, logs, Google Sheets/Docs). OS-level jobs on Windows and macOS, refined memory, human-in-the-loop approvals.",
   "author": {
     "name": "JovanP123"

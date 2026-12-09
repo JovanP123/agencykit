@@ -42,6 +42,7 @@ Arguments: `$ARGUMENTS`
 | `kill <name>`, `stop <name>`, `kill --all` | `CTL kill ...` |
 | `pause <name>`, `pause --all` / `resume <name>`, `resume --all` | `CTL pause ...` / `CTL resume ...` |
 | `queue <name> [--clear]` | `CTL queue ...` |
+| `triggers <name>` | `CTL triggers <name>`: the agent's trigger table. To change it, see "The trigger table". |
 | `logs <name> [n]` | `CTL logs <name> -n <n>`. Summarize as a short table: time, trigger, status, cost, delivered. |
 | `output <name>`, `memory <name>`, `memory --shared` | Pass through. |
 | `remove <name>` | Confirm first. Add `--delete-data` only if the user says so. |
@@ -68,11 +69,11 @@ The user can also send these commands in an agent's chat: `/status`, `/run`, `/s
 triggers ──> [inputs gathered] ──> script (deterministic) ──> Claude (judgment, only if needed) ──> outputs
 ```
 
-**Triggers** wake the agent. An agent can have several.
+**Triggers** wake the agent. An agent can have several; together they are its **trigger table** (numbered rows, see `CTL triggers <name>`).
 
 | type | config | woken when |
 |---|---|---|
-| `schedule` | `"days": "daily"` or `["MON", ...]`, `"time": "HH:MM"`; or `"every_minutes": N` (N divides a day: 1, 2, 5, 15, 60, ...) | at that time, or every N minutes aligned to midnight. This is an OS job, so it works even if the hub is down. `inevitable: true` means one catch-up run after downtime. |
+| `schedule` | `"days": "daily"` or `["MON", ...]`, `"time": "HH:MM"`; or `"every_minutes": N` (N divides a day: 1, 2, 5, 15, 60, ...); or `"at": "YYYY-MM-DDTHH:MM"` with an optional `"payload"` | at that time, every N minutes aligned to midnight, or once at that local time with the payload as the run's input. This is an OS job, so it works even if the hub is down. `inevitable: true` means one catch-up run after downtime. |
 | `agent` | `"from": "<agent>"` (documentation; the sender's output does the wiring) | another agent pings it |
 | `message` | `"channel": "<channel>"` | the user writes to the agent's bot. This is a conversation: the agent sees the thread and replies there. |
 | `file` | `"path"`, `"pattern": "*.mp4"`, `"recursive": false` | a file is created or modified in the folder, once its size is stable |
@@ -144,8 +145,9 @@ Script helper (`import agencykit as ak`):
 - `ak.send(text, channel=None)`, `ak.done(msg)`, `ak.handoff(context)`
 - `ak.read_log(log, agent=None)`, `ak.memory()` / `ak.set_memory(text)`, `ak.shared()` / `ak.set_shared(text)`
 - `ak.missed_runs()`, `ak.trigger_type()`, `ak.agent_dir()`, `ak.run_dir()`, `ak.config()`
+- `ak.trigger_table(agent=None)`, `ak.schedule_at(when, payload=None, agent=None)`, `ak.edit_triggers(add=None, remove=None, agent=None)`
 
-Claude gets the same through MCP tools: `emit_items`, `trigger_agent`, `propose`, `close_proposal`, `read_log`, `send_message`, `update_memory` and `update_shared_memory`.
+Claude gets the same through MCP tools: `emit_items`, `trigger_agent`, `propose`, `close_proposal`, `read_log`, `send_message`, `update_memory`, `update_shared_memory`, `trigger_table` and `edit_trigger_table`.
 
 Python scripts work on both systems. `.ps1` and `.cmd` work on Windows only, `.sh` on macOS only, and `.js` needs Node. Use the standard library unless the user agrees to `CTL deps` (pip). In script mode, a chat reply is the script's `ak.done(...)` message.
 
@@ -177,7 +179,7 @@ Run `CTL new <name> [--script py]` for each agent. Names are lowercase letters, 
 
 Here `script-maker` would have `"triggers": [{"type": "agent", "from": "news-scraper"}]` and, for example, a folder output and a channel output.
 
-Other fields, with their defaults: `enabled` (true), `mcp_servers` ({}), `notify_on_error` (true), `thread_max_messages` (20), `timeout_minutes` (30), `max_turns` (40), `max_budget_usd` (null), `wake_to_run` (false).
+Other fields, with their defaults: `enabled` (true), `mcp_servers` ({}), `notify_on_error` (true), `thread_max_messages` (20), `timeout_minutes` (30), `max_turns` (40), `max_budget_usd` (null), `wake_to_run` (false), `trigger_editors` ([]).
 
 Write the scripts. Seed `memory.md`, which is a compact description, not a log.
 
@@ -189,6 +191,20 @@ Write the scripts. Seed `memory.md`, which is a compact description, not a log.
    - Then check the downstream agents with `CTL logs <name>` and `CTL output <name>`.
 3. For chat agents, ask the user to send the bot a message and watch `CTL logs`.
 4. Finish with `CTL graph` and `CTL status`.
+
+## The trigger table
+
+An agent's `triggers` list is its trigger table. `CTL triggers <name>` shows it as numbered rows with the next scheduled run and who may edit it.
+
+- **The user** edits any row:
+  - `CTL triggers <name> at 2026-12-12T09:00 --payload '<json>'` adds a one-off run.
+  - `CTL triggers <name> add '<row json>'` adds any row.
+  - `CTL triggers <name> remove <n> [n ...]` removes rows by number.
+
+  Each edit validates the table and re-registers the OS job.
+- **Agents** edit only schedule rows, and only of agents whose `trigger_editors` lists them. Put the agent's own name there to let it reschedule itself. They use the `edit_trigger_table` tool, or `ak.schedule_at` / `ak.edit_triggers` in scripts.
+- **Learning schedules** (active recall, spaced repetition): give the quiz agent `"trigger_editors": ["<itself>"]` and `"inevitable": true`. Each run reads its payload (which card, the current interval), quizzes, then books the next review with `schedule_at(now + interval, {...})`. It widens the interval when recall was good and shortens it when it was not.
+- One-off rows that have passed are dropped at the next edit. Up to 200 can be pending. The OS holds the next 40 of them, and later ones move up after each run.
 
 ## Editing an agent
 

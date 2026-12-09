@@ -48,6 +48,10 @@ def _intervals(schedule: list[dict]) -> list[dict]:
     for e in schedule:
         if e.get("every_minutes"):
             continue  # handled with StartInterval
+        if e.get("at"):  # one-off time: launchd has no year, so it is removed once it has passed
+            d = core.dt.datetime.fromisoformat(e["at"])
+            out.append({"Month": d.month, "Day": d.day, "Hour": d.hour, "Minute": d.minute})
+            continue
         h, m = map(int, e["time"].split(":"))
         days = e.get("days", "daily")
         if days == "daily":
@@ -88,7 +92,7 @@ def _base(name: str, args: list[str]) -> dict:
 
 
 def install_agent(cfg: dict) -> None:
-    sched = core.schedule_of(cfg)
+    sched = core.os_schedule(core.schedule_of(cfg))
     if not cfg["enabled"] or not sched:
         uninstall(cfg["name"])
         return
