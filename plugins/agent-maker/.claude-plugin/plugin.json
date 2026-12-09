@@ -1,0 +1,8 @@
+{
+  "name": "agent-maker",
+  "version": "1.1.0",
+  "description": "Scheduled Claude agents that run as OS-level jobs (Windows Task Scheduler / macOS launchd), with refined per-agent memory, shared memory, catch-up runs after downtime, and messaging (Telegram, WhatsApp, email, Discord, Slack).",
+  "author": { "name": "GITHUB_USER" },
+  "repository": "https://github.com/GITHUB_USER/agent-maker",
+  "keywords": ["scheduler", "cron", "agents", "automation", "telegram"]
+}

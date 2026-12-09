@@ -1,0 +1,120 @@
+"""macOS launchd backend. Each agent is a LaunchAgent: ~/Library/LaunchAgents/com.agentskill.<name>.plist
+
+- StartCalendarInterval entries come from the schedule (local time).
+- launchd starts a calendar job missed while the Mac was asleep once on wake; the runner then
+  decides: inevitable agents run as a catch-up, the others log it as missed and do not run.
+- Jobs missed while the Mac was powered off are not started by launchd. The com.agentskill.reconcile
+  job runs at login (RunAtLoad) and starts catch-up runs for inevitable agents.
+- A paused (disabled) agent has its plist removed and unloaded; agent.json keeps the config.
+- wake_to_run is not supported on macOS (waking the Mac needs `sudo pmset`).
+"""
+from __future__ import annotations
+
+import os
+import plistlib
+import subprocess
+import time
+from pathlib import Path
+
+import core
+
+RECONCILE = "_reconcile"
+LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
+WEEKDAY = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
+
+
+def _label(name: str) -> str:
+    return "com.agentskill.reconcile" if name == RECONCILE else f"com.agentskill.{name}"
+
+
+def _plist_path(name: str) -> Path:
+    return LAUNCH_AGENTS / f"{_label(name)}.plist"
+
+
+def _domain() -> str:
+    return f"gui/{os.getuid()}"
+
+
+def _launchctl(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+
+
+def _intervals(schedule: list[dict]) -> list[dict]:
+    out = []
+    for e in schedule:
+        h, m = map(int, e["time"].split(":"))
+        days = e.get("days", "daily")
+        if days == "daily":
+            out.append({"Hour": h, "Minute": m})
+        else:
+            out += [{"Weekday": WEEKDAY[d], "Hour": h, "Minute": m} for d in days]
+    return out
+
+
+def _load(name: str, plist: dict) -> None:
+    LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
+    core.LOGS.mkdir(parents=True, exist_ok=True)
+    path = _plist_path(name)
+    _launchctl("bootout", f"{_domain()}/{_label(name)}")
+    with open(path, "wb") as f:
+        plistlib.dump(plist, f)
+    for _ in range(5):  # bootout is asynchronous; bootstrap can fail briefly right after it
+        p = _launchctl("bootstrap", _domain(), str(path))
+        if p.returncode == 0:
+            break
+        time.sleep(0.5)
+    if p.returncode != 0:
+        raise RuntimeError(f"launchctl bootstrap failed for {name}: {(p.stderr or p.stdout).strip()}")
+
+
+def _base(name: str, args: list[str]) -> dict:
+    s = core.settings()
+    log = str(core.LOGS / f"launchd-{name}.log")
+    return {
+        "Label": _label(name),
+        "ProgramArguments": [s["python_path"], str(core.ENGINE / "agentctl.py"), *args],
+        "WorkingDirectory": str(core.ENGINE),
+        "EnvironmentVariables": {"PATH": s.get("path_env", "/usr/bin:/bin"), "AGENTSKILL_HOME": str(core.HOME)},
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }
+
+
+def install_agent(cfg: dict) -> None:
+    if not cfg["enabled"]:
+        uninstall(cfg["name"])
+        return
+    plist = _base(cfg["name"], ["run", cfg["name"], "--trigger", "schedule"])
+    plist["StartCalendarInterval"] = _intervals(cfg["schedule"])
+    _load(cfg["name"], plist)
+
+
+def install_reconcile() -> None:
+    plist = _base(RECONCILE, ["reconcile"])
+    plist["RunAtLoad"] = True
+    _load(RECONCILE, plist)
+
+
+def uninstall(name: str) -> bool:
+    existed = _plist_path(name).exists()
+    _launchctl("bootout", f"{_domain()}/{_label(name)}")
+    _plist_path(name).unlink(missing_ok=True)
+    return existed
+
+
+def set_enabled(cfg: dict) -> None:
+    install_agent(cfg)
+
+
+def task_info() -> dict[str, dict]:
+    out = {}
+    for name in core.agent_names() + [RECONCILE]:
+        if not _plist_path(name).exists():
+            continue
+        loaded = _launchctl("print", f"{_domain()}/{_label(name)}").returncode == 0
+        nxt = None
+        if name != RECONCILE:
+            n = core.next_slot(core.load_agent(name)["schedule"], core.now())
+            nxt = core.iso(n)
+        out[name] = {"registered": True, "state": "Ready" if loaded else "NotLoaded", "next": nxt}
+    return out

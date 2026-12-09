@@ -1,0 +1,29 @@
+{
+  "telegram_me": {
+    "type": "telegram",
+    "bot_token": "123456:ABC-your-bot-token",
+    "chat_id": "123456789"
+  },
+  "mail_me": {
+    "type": "smtp",
+    "host": "smtp.gmail.com",
+    "port": 587,
+    "user": "you@gmail.com",
+    "password": "gmail-app-password",
+    "to": "you@gmail.com"
+  },
+  "discord": {
+    "type": "discord",
+    "webhook_url": "https://discord.com/api/webhooks/..."
+  },
+  "slack": {
+    "type": "slack",
+    "webhook_url": "https://hooks.slack.com/services/..."
+  },
+  "whatsapp": {
+    "type": "whatsapp",
+    "access_token": "EAAG...",
+    "phone_number_id": "1234567890",
+    "to": "38970123456"
+  }
+}

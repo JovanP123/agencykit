@@ -1,0 +1,19 @@
+"""Picks the OS scheduler backend. Every backend provides:
+
+  install_agent(cfg)       register or update the agent's job (honours enabled/inevitable/schedule)
+  install_reconcile()      register the login/wake job that logs missed runs and starts catch-ups
+  uninstall(name) -> bool  remove the job
+  set_enabled(cfg)         pause or resume the job
+  task_info() -> {name: {"registered": bool, "state": str, "next": iso|None}}
+  RECONCILE                name of the reconcile job
+"""
+import sys
+
+if sys.platform == "win32":
+    from scheduler_win import *  # noqa: F401,F403
+    from scheduler_win import RECONCILE  # noqa: F401
+elif sys.platform == "darwin":
+    from scheduler_mac import *  # noqa: F401,F403
+    from scheduler_mac import RECONCILE  # noqa: F401
+else:
+    raise SystemExit("agent-maker supports Windows and macOS only")
