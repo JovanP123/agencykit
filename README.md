@@ -116,10 +116,23 @@ Claude asks about anything missing: the trigger, the inputs, where each output g
 | `/agencykit remove <name>` | Unregister it (asks before deleting data) |
 | `/agencykit webhook <name>` / `tunnel on` | Get the webhook URL and token, or make it public |
 | `/agencykit doctor` | Health check |
+| `/agencykit namespaces` | Every namespace with its agent count, hub state and webhook port |
 
 The simple commands (`status`, `graph`, `run`, `kill`, `pause`, `resume`, `queue`, `logs`, `output`, `memory`, `webhook`, `doctor`) run instantly: a plugin hook runs them directly and shows the output, without asking Claude. Anything that needs judgment or a confirmation (creating, editing, `remove`, `teardown`, channels) goes to Claude. On Windows the hook needs Git Bash, which Claude Code normally uses already.
 
 To stop everything: `kill --all`, then `pause --all`. In an agent's chat you can send `/status`, `/run`, `/stop`, `/pause`, `/resume` and `/help`.
+
+### Namespaces
+
+A namespace is a separate set of agents with its own hub, webhook port, channels, shared memory and OS jobs. Use one to keep work and personal agents apart, or to try things without touching your real agents. Put `--ns <name>` before any command:
+
+```
+/agencykit --ns work setup        # create the namespace and start its hub
+/agencykit --ns work status
+/agencykit --ns work every Friday at 17:00 ...
+```
+
+Without `--ns` every command acts on the default namespace, which is the one you already have. Agents in different namespaces cannot wire to each other. A namespace without its own `auth set-token` uses the default namespace's token. `/agencykit --ns work teardown` removes only that namespace's jobs.
 
 You can run the same commands from a terminal: `python ~/.agency/engine/agency.py status` (`python3` on macOS).
 
@@ -147,10 +160,11 @@ Tokens are stored only in `~/.agency/config/` on your computer. Agents only acce
   shared/memory.md     memory shared by all agents
   config/              channels.json, auth.json, webhooks.json (secrets), settings.json
   logs/engine.log
+  namespaces/<ns>/     the same layout for each extra namespace (it uses the shared engine)
 ```
 
-- **Schedule triggers** are real OS jobs: Task Scheduler tasks in `\Agency\`, or LaunchAgents `com.agency.<name>`. They fire even if the hub isn't running.
-- **The hub** starts at login. On macOS, launchd keeps it alive. It runs the message listeners, the folder watcher and the webhook server on `127.0.0.1:8787`, starts agents with queued events, and logs missed runs after sleep. It restarts itself when the config or the engine changes.
+- **Schedule triggers** are real OS jobs: Task Scheduler tasks in `\Agency\` (`\Agency-<ns>\` for other namespaces), or LaunchAgents `com.agency.<name>` (`com.agency.<ns>.<name>`). They fire even if the hub isn't running.
+- **The hub** starts at login. On macOS, launchd keeps it alive. It runs the message listeners, the folder watcher and the webhook server on `127.0.0.1:8787` (other namespaces get the next free port), starts agents with queued events, and logs missed runs after sleep. It restarts itself when the config or the engine changes.
 - **A run** takes one event: the engine gathers the inputs, runs the script, then, only if needed, runs `claude -p` with the agent's tool allowlist (`--permission-mode dontAsk`) and a built-in MCP server (messaging, memory, emitting items, pinging agents, proposals). Then it dispatches the outputs. Each run's event, inputs, prompt and output are saved in `runs/<time>/`.
 
 ### Limits

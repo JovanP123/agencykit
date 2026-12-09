@@ -17,8 +17,9 @@ AGENCY = Path(__file__).resolve().parent.parent / "skills" / "agencykit" / "engi
 PREFIX = re.compile(r"^/agencykit(?::agencykit)?(?:\s+(.*))?$", re.S)
 ALIASES = {"list": "status", "ls": "status", "stop": "kill", "disable": "pause", "enable": "resume"}
 # commands that need no confirmation and no judgment
-DIRECT = {"status", "graph", "kill", "pause", "resume", "queue", "output", "memory", "doctor", "webhook"}
-HELP = ("commands: status | graph | run <name> [input] | kill/pause/resume <name>|--all | queue <name> [--clear] | "
+DIRECT = {"status", "graph", "kill", "pause", "resume", "queue", "output", "memory", "doctor", "webhook",
+          "namespaces", "ns"}
+HELP = ("commands: [--ns <namespace>] status | graph | namespaces | run <name> [input] | kill/pause/resume <name>|--all | queue <name> [--clear] | "
         "logs <name> [n] | output/memory <name> | remove <name> | doctor   (or describe a new agent)")
 
 
@@ -28,6 +29,18 @@ def plan(rest: str):
         words = shlex.split(rest, posix=True)
     except ValueError:
         return None
+    ns = []
+    if words and words[0] == "--ns":  # namespace prefix: passed through in front of the command
+        if len(words) < 2:
+            return None
+        ns, words = words[:2], words[2:]
+    elif words and words[0].startswith("--ns="):
+        ns, words = ["--ns", words[0][5:]], words[1:]
+    args = _plan(words)
+    return None if args is None else [*ns, *args]
+
+
+def _plan(words: list):
     if not words:
         return ["status"]
     cmd, args = ALIASES.get(words[0].lower(), words[0].lower()), words[1:]
@@ -113,7 +126,7 @@ def main() -> None:
         return
     code, stdout, stderr = run_cli(args)
     out = (stdout + stderr).strip() or "done"
-    if args[0] == "logs" and code == 0:
+    if args[2 if args[0] == "--ns" else 0] == "logs" and code == 0:
         out = logs_table(stdout.strip())
     if not rest:
         out += "\n\n" + HELP

@@ -1,5 +1,9 @@
 """agency control CLI (Windows and macOS).
 
+  agency [--ns <namespace>] <command> ...
+  Each namespace is a separate agent system (own agents, hub, channels, shared memory, OS jobs).
+  Without --ns the command acts on the default namespace.
+
   setup                               install/refresh the engine in ~/.agency, the login job and the hub
   status [--plain]                    panel: agents, running now?, triggers, queue, next/last run, outputs
   graph                               how agents, channels and outputs are wired together
@@ -19,6 +23,7 @@
   google set-key <file.json> | status service account for Sheets/Docs
   deps                                pip-install optional packages the agents need
   auth set-token | set-api-key | status | clear   credentials for unattended runs (hidden prompt)
+  namespaces                          every namespace: data folder, agents, hub, webhook port
   doctor                              health check
   teardown                            stop everything and remove all OS jobs (keeps ~/.agency data)
   hub | login | drain <name> | reconcile          (used by the OS jobs)
@@ -36,6 +41,23 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _take_namespace() -> None:
+    """`--ns <name>` (or `--ns=<name>`) before the command picks the namespace. It must be read
+    before core is imported, because core derives every path from it."""
+    args = sys.argv[1:]
+    if args and args[0] == "--ns":
+        if len(args) < 2:
+            sys.exit("--ns needs a namespace name")
+        os.environ["AGENCY_NS"] = args[1]
+        del sys.argv[1:3]
+    elif args and args[0].startswith("--ns="):
+        os.environ["AGENCY_NS"] = args[0][5:]
+        del sys.argv[1]
+
+
+_take_namespace()
 
 import core  # noqa: E402
 
@@ -163,7 +185,9 @@ def cmd_setup(a) -> None:
     print(f"claude: {s.get('claude_path') or 'NOT FOUND - install Claude Code and log in'}")
     print(f"python: {s['python_path']}")
     print("hub:    started (listens for messages, files and webhooks; starts queued agents)")
-    if not core.read_json(core.CONFIG / "auth.json"):
+    if not core.DEFAULT_NS:
+        print(f"namespace: {core.NS} (webhook port {s['webhook_port']})")
+    if not core.auth():
         print("auth:   none yet. Your normal Claude login can expire, and unattended runs would then fail.\n"
               "        Fix: run `claude setup-token` in a terminal, then `agency auth set-token`.")
 
@@ -370,6 +394,8 @@ def cmd_status(a) -> None:
     from scheduler import task_info, RECONCILE
     tasks = task_info()
     names = core.agent_names()
+    if not core.DEFAULT_NS:
+        print(f"namespace: {core.NS}")
     if not names:
         print(f"no agents yet (data folder: {core.HOME})")
         print(_hub_line())
@@ -593,6 +619,9 @@ def cmd_deps(a) -> None:
 def cmd_auth(a) -> None:
     path = core.CONFIG / "auth.json"
     auth = core.read_json(path, {}) or {}
+    inherited = not auth and bool(core.auth())
+    if a.action == "status" and inherited:
+        auth = core.auth()
     if a.action in ("set-token", "set-api-key"):
         value = a.value
         if not value:
@@ -610,7 +639,7 @@ def cmd_auth(a) -> None:
         print("cleared; runs fall back to the normal Claude login, which can expire")
     else:
         kind = "long-lived token" if auth.get("oauth_token") else "API key" if auth.get("api_key") else None
-        print(f"runs use: {kind}" if kind else
+        print(f"runs use: {kind}{' (from the default namespace)' if inherited else ''}" if kind else
               "runs use: your normal Claude login. It can expire; run `claude setup-token` in a terminal, "
               "then `auth set-token` to make runs reliable.")
 
@@ -627,7 +656,7 @@ def cmd_doctor(a) -> None:
 
     for key in ["claude_path", "python_path"] + (["pythonw_path"] if core.IS_WIN else []):
         line(bool(s.get(key)) and Path(s[key]).exists(), f"{key}: {s.get(key)}")
-    auth = core.read_json(core.CONFIG / "auth.json", {}) or {}
+    auth = core.auth()
     line(bool(auth), "unattended auth: " + ("configured" if auth else
          "none; normal login can expire (claude setup-token, then auth set-token)"), warn=True)
     line((core.ENGINE / "agency.py").exists(), f"engine installed in {core.ENGINE}")
@@ -650,6 +679,20 @@ def cmd_doctor(a) -> None:
     print("all good" if ok else "problems found (run `setup`, then `install --all`)")
 
 
+def cmd_namespaces(a) -> None:
+    rows = [("NAMESPACE", "AGENTS", "HUB", "WEBHOOK", "FOLDER")]
+    for ns, home in core.namespace_homes().items():
+        agents = [d for d in (home / "agents").glob("*/agent.json")]
+        st = core.read_json(home / "hub.json", {}) or {}
+        hub = "running" if st.get("pid") and core.pid_alive(st["pid"]) else "stopped"
+        port = (core.read_json(home / "config" / "settings.json", {}) or {}).get("webhook_port")
+        rows.append((ns + (" *" if ns == core.NS else ""), str(len(agents)), hub, str(port or "-"), str(home)))
+    w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        print("  ".join(c.ljust(x) for c, x in zip(r, w)).rstrip())
+    print("\nnew namespace: agency --ns <name> setup; then add --ns <name> to every command for it")
+
+
 def cmd_teardown(a) -> None:
     from scheduler import uninstall, RECONCILE
     cmd_kill(argparse.Namespace(name=None, all=True))
@@ -667,7 +710,8 @@ def cmd_teardown(a) -> None:
             except ProcessLookupError:
                 pass
         core.HUB_STATE.unlink(missing_ok=True)
-    print(f"all OS jobs removed and the hub stopped. Your data is still in {core.HOME}; "
+    ns = "" if core.DEFAULT_NS else f" of namespace '{core.NS}'"
+    print(f"all OS jobs{ns} removed and the hub stopped. Your data is still in {core.HOME}; "
           "delete that folder to remove everything, or run `setup` to bring it all back.")
 
 
@@ -716,10 +760,11 @@ def main() -> None:
     p.add_argument("action", choices=["set-token", "set-api-key", "status", "clear"])
     p.add_argument("value", nargs="?")
     sub.add_parser("doctor")
+    sub.add_parser("namespaces", aliases=["ns"])
     sub.add_parser("teardown")
     a = ap.parse_args()
 
-    canon = {"list": "status", "ls": "status", "stop": "kill", "disable": "pause", "enable": "resume", "delete": "remove"}
+    canon = {"ns": "namespaces", "list": "status", "ls": "status", "stop": "kill", "disable": "pause", "enable": "resume", "delete": "remove"}
     handlers = {
         "setup": cmd_setup, "status": cmd_status, "graph": cmd_graph, "new": cmd_new, "install": cmd_install,
         "kill": cmd_kill, "pause": lambda a: cmd_set_enabled(a, False), "resume": lambda a: cmd_set_enabled(a, True),
@@ -727,11 +772,15 @@ def main() -> None:
         "output": cmd_output, "memory": cmd_memory, "hub": cmd_hub, "login": cmd_login, "reconcile": cmd_reconcile,
         "drain": cmd_drain, "channels": cmd_channels, "webhook": cmd_webhook, "tunnel": cmd_tunnel,
         "google": cmd_google, "deps": cmd_deps, "auth": cmd_auth, "doctor": cmd_doctor, "teardown": cmd_teardown,
+        "namespaces": cmd_namespaces,
     }
+    cmd = canon.get(a.cmd, a.cmd)
+    if not core.DEFAULT_NS and not core.HOME.exists() and cmd not in ("setup", "namespaces"):
+        sys.exit(f"namespace '{core.NS}' is not set up; run `agency --ns {core.NS} setup` first")
     try:
         if core.ENGINE.exists() and a.cmd not in ("setup", "hub", "drain", "login", "reconcile"):
             sync_engine()  # keep the stable copy in step with the plugin (no-op when run from it)
-        handlers[canon.get(a.cmd, a.cmd)](a)
+        handlers[cmd](a)
     except SystemExit:
         raise
     except Exception:

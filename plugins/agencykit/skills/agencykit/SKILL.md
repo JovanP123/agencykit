@@ -46,8 +46,11 @@ Arguments: `$ARGUMENTS`
 | `output <name>`, `memory <name>`, `memory --shared` | Pass through. |
 | `remove <name>` | Confirm first. Add `--delete-data` only if the user says so. |
 | `edit <name> ...` | Follow "Editing an agent". |
+| `namespaces`, `ns` | `CTL namespaces` |
 | `channels ...`, `webhook <name>`, `tunnel ...`, `google ...`, `deps`, `auth status`, `doctor`, `setup`, `install <name>` | Pass through. |
 | `teardown` | Confirm first. It stops everything and removes all OS jobs, but keeps the data. |
+
+**Namespaces:** if the arguments start with `--ns <ns>`, the rest is about that namespace. Put `--ns <ns>` right after `agency.py` in every CTL call for it, and replace `~/.agency` with `~/.agency/namespaces/<ns>` in the paths below. A namespace is a separate system: its own agents, channels, hub and shared memory. Agents cannot wire across namespaces, so a pipeline's agents must share one. If CTL says the namespace is not set up, run `CTL --ns <ns> setup` once (that creates it).
 
 3. **Anything else**: the user is describing a new agent, or a pipeline of several. Follow "Creating agents".
 
@@ -237,7 +240,7 @@ Secrets live only in `~/.agency/config/`. Never echo them. Name channels `<agent
 
 ## How it runs
 
-- **Schedule triggers** are OS jobs: Task Scheduler `\Agency\<name>` on Windows, or a LaunchAgent `com.agency.<name>` on macOS. Inevitable agents catch up once after downtime (`MISSED_RUNS=n`). A non-inevitable agent whose run is late logs it as missed.
+- **Schedule triggers** are OS jobs: Task Scheduler `\Agency\<name>` on Windows, or a LaunchAgent `com.agency.<name>` on macOS (`\Agency-<ns>\<name>` and `com.agency.<ns>.<name>` in other namespaces). Inevitable agents catch up once after downtime (`MISSED_RUNS=n`). A non-inevitable agent whose run is late logs it as missed.
 - **The hub** handles everything else. It starts at login: from the `\Agency\_login` task on Windows, and from `com.agency.login` plus the KeepAlive job `com.agency.hub` on macOS. It runs the message listeners, the folder watcher and the webhook server, starts agents with queued events, and logs missed runs after sleep. `CTL status` shows whether it is running.
 - Runs use `--setting-sources project,local`, so the user's own hooks and plugins do not affect them.
 - Each run's files are in `agents/<name>/runs/<time>/`: `event.json`, `inputs.json`, `prompt.md`, `output.md` and `items.jsonl`.

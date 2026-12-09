@@ -1,4 +1,5 @@
 """macOS launchd backend. Each agent is a LaunchAgent: ~/Library/LaunchAgents/com.agency.<name>.plist
+(com.agency.<ns>.<name> outside the default namespace).
 
 - StartCalendarInterval entries come from the schedule (local time).
 - launchd starts a calendar job missed while the Mac was asleep once on wake; the runner then
@@ -27,7 +28,7 @@ WEEKDAY = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
 
 
 def _label(name: str) -> str:
-    return f"com.agency.{name.lstrip('_')}"
+    return f"{core.LABEL_PREFIX}{name.lstrip('_')}"
 
 
 def _plist_path(name: str) -> Path:
@@ -79,7 +80,8 @@ def _base(name: str, args: list[str]) -> dict:
         "Label": _label(name),
         "ProgramArguments": [s["python_path"], str(core.ENGINE / "agency.py"), *args],
         "WorkingDirectory": str(core.ENGINE),
-        "EnvironmentVariables": {"PATH": s.get("path_env", "/usr/bin:/bin"), "AGENCY_HOME": str(core.HOME)},
+        "EnvironmentVariables": {"PATH": s.get("path_env", "/usr/bin:/bin"), "AGENCY_HOME": str(core.HOME),
+                                 "AGENCY_NS": core.NS},
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }

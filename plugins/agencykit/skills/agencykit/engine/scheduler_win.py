@@ -1,4 +1,5 @@
-"""Windows Task Scheduler backend (see scheduler.py for the interface). Each agent is one task in the \\Agency\\ folder.
+"""Windows Task Scheduler backend (see scheduler.py for the interface). Each agent is one task in the \\Agency\\ folder
+(\\Agency-<ns>\\ outside the default namespace).
 
 - Calendar triggers come from the agent's schedule (daily or chosen weekdays, local time).
 - Inevitable agents get StartWhenAvailable: if the PC was off or asleep at the scheduled
@@ -31,6 +32,12 @@ OLD_JOBS = ["_reconcile"]
 
 def _user() -> str:
     return f"{os.environ.get('USERDOMAIN', '')}\\{os.environ['USERNAME']}".lstrip("\\")
+
+
+def _ctl(args: str) -> str:
+    """The job's command line: the shared engine, pinned to this namespace."""
+    ns = "" if core.DEFAULT_NS else f"--ns {core.NS} "
+    return f'"{core.ENGINE / "agency.py"}" {ns}{args}'
 
 
 def task_path(name: str) -> str:
@@ -115,11 +122,10 @@ def install_agent(cfg: dict) -> None:
     if not sched:  # no clock trigger: the hub and the queue handle this agent
         uninstall(cfg["name"])
         return
-    ctl = core.ENGINE / "agency.py"
     xml = _xml(
         f"Agency agent '{cfg['name']}': {cfg['description']}",
         _calendar_triggers(sched),
-        f'"{ctl}" run {cfg["name"]} --trigger schedule',
+        _ctl(f'run {cfg["name"]} --trigger schedule'),
         enabled=cfg["enabled"],
         start_when_available=cfg["inevitable"],
         wake=cfg["wake_to_run"],
@@ -133,8 +139,9 @@ def install_reconcile() -> None:
     for old in OLD_JOBS:
         uninstall(old)
     triggers = f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(_user())}</UserId><Delay>PT30S</Delay></LogonTrigger>"
-    xml = _xml("Agency: at login run startup triggers, log missed runs, start the hub", triggers,
-               f'"{core.ENGINE / "agency.py"}" login',
+    who = "Agency" if core.DEFAULT_NS else f"Agency ({core.NS})"
+    xml = _xml(f"{who}: at login run startup triggers, log missed runs, start the hub", triggers,
+               _ctl("login"),
                enabled=True, start_when_available=False, wake=False, limit_minutes=10)
     _register(task_path(RECONCILE), xml)
 

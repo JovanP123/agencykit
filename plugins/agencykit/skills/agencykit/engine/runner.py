@@ -161,7 +161,7 @@ def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, promp
         "agency": {
             "command": s["python_path"],
             "args": [str(core.ENGINE / "mcp_server.py"), "--agent", cfg["name"], "--run-dir", str(run_dir)],
-            "env": {"AGENCY_HOME": str(core.HOME)},
+            "env": {"AGENCY_HOME": str(core.HOME), "AGENCY_NS": core.NS},
         },
         **cfg["mcp_servers"],
     }}
@@ -308,7 +308,7 @@ def _execute(name: str, event: dict) -> int:
         }
         if s.get("path_env"):
             env["PATH"] = s["path_env"]
-        auth = core.read_json(core.CONFIG / "auth.json", {}) or {}
+        auth = core.auth()
         if auth.get("oauth_token"):
             env["CLAUDE_CODE_OAUTH_TOKEN"] = auth["oauth_token"]
         elif auth.get("api_key"):

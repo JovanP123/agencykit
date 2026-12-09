@@ -12,15 +12,35 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
-# Per-user data folder. The engine is copied here by `agency setup`, so scheduled jobs keep a
-# stable path even when the plugin is updated or moved.
-HOME = Path(os.environ.get("AGENCY_HOME") or Path.home() / ".agency")
-ENGINE = HOME / "engine"
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+# Namespaces are separate agent systems: each has its own data folder, hub, webhook port,
+# channels, shared memory and OS jobs. "default" lives in the root folder itself (the layout
+# from before namespaces); any other lives in <root>/namespaces/<ns>. Chosen with `agency --ns <ns>`,
+# which sets AGENCY_NS; it is put back in the environment so every child process keeps it.
+NS = os.environ.get("AGENCY_NS") or "default"
+if not NAME_RE.match(NS):
+    sys.exit(f"invalid namespace '{NS}': use lowercase letters, digits and dashes")
+os.environ["AGENCY_NS"] = NS
+DEFAULT_NS = NS == "default"
+
+# Per-user root folder. The engine is copied here by `agency setup`, so scheduled jobs keep a
+# stable path even when the plugin is updated or moved. All namespaces share that one engine.
 SOURCE_ENGINE = Path(__file__).resolve().parent  # where this code is running from
+# The installed copy (<root>/engine) knows its root from where it sits, so OS jobs need no
+# environment; the plugin's copy sits next to SKILL.md instead.
+_INSTALLED_ROOT = None if (SOURCE_ENGINE.parent / "SKILL.md").exists() else SOURCE_ENGINE.parent
+ROOT = Path(os.environ.get("AGENCY_ROOT")
+            or (DEFAULT_NS and os.environ.get("AGENCY_HOME"))
+            or _INSTALLED_ROOT
+            or Path.home() / ".agency")
+NAMESPACES = ROOT / "namespaces"
+HOME = Path(os.environ.get("AGENCY_HOME") or (ROOT if DEFAULT_NS else NAMESPACES / NS))
+ENGINE = ROOT / "engine"
 AGENTS = HOME / "agents"
 SHARED = HOME / "shared"
 CONFIG = HOME / "config"
@@ -31,9 +51,12 @@ HUB_STATE = HOME / "hub.json"
 SHARED_MEMORY = SHARED / "memory.md"
 SHARED_MEMORY_MAX_WORDS = 600
 GRACE_MINUTES = 15  # a scheduled run starting later than this counts as a catch-up
-TASK_FOLDER = "Agency"
+# OS job names: Task Scheduler folder \Agency\ (\Agency-<ns>\) on Windows, LaunchAgent labels
+# com.agency.<job> (com.agency.<ns>.<job>) on macOS. The default namespace keeps the old names.
+TASK_FOLDER = "Agency" if DEFAULT_NS else f"Agency-{NS}"
+LABEL_PREFIX = "com.agency." if DEFAULT_NS else f"com.agency.{NS}."
+DEFAULT_WEBHOOK_PORT = 8787
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 MAX_CHAIN = 10  # longest agent -> agent ping chain (stops loops)
@@ -152,9 +175,53 @@ def settings() -> dict:
         # launchd jobs start with a minimal PATH; keep the setup-time PATH for claude and scripts
         s["path_env"] = os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         changed = True
+    if not s.get("webhook_port"):
+        s["webhook_port"] = DEFAULT_WEBHOOK_PORT if DEFAULT_NS else _free_webhook_port()
+        changed = True
     if changed:
         write_json(CONFIG / "settings.json", s)
     return s
+
+
+def namespace_homes() -> dict[str, Path]:
+    """Every namespace that has been set up: {name: data folder}, "default" first."""
+    homes = {"default": ROOT}
+    if NAMESPACES.is_dir():
+        for d in sorted(NAMESPACES.iterdir()):
+            if d.is_dir() and NAME_RE.match(d.name) and d.name != "default":
+                homes[d.name] = d
+    return homes
+
+
+def _free_webhook_port() -> int:
+    """Each namespace's hub listens on its own port: the first one above the default that no
+    other namespace uses and that is free right now."""
+    import socket
+    taken = {DEFAULT_WEBHOOK_PORT}
+    for ns, home in namespace_homes().items():
+        if home != HOME:
+            port = (read_json(home / "config" / "settings.json", {}) or {}).get("webhook_port")
+            if port:
+                taken.add(int(port))
+    port = DEFAULT_WEBHOOK_PORT + 1
+    while True:
+        if port not in taken:
+            with socket.socket() as sock:
+                try:
+                    sock.bind(("127.0.0.1", port))
+                    return port
+                except OSError:
+                    pass
+        port += 1
+
+
+def auth() -> dict:
+    """Credentials for unattended runs: this namespace's, else the default namespace's
+    (one Claude account usually serves every namespace)."""
+    a = read_json(CONFIG / "auth.json", {}) or {}
+    if not a and not DEFAULT_NS:
+        a = read_json(ROOT / "config" / "auth.json", {}) or {}
+    return a
 
 
 # ---------------------------------------------------------------- agents
