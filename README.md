@@ -65,6 +65,23 @@ If you use an API key instead, run `auth set-api-key`.
 
 > If `/agencykit` is not recognized, use the full name `/agencykit:agencykit`.
 
+### Claude desktop app
+
+agencykit works in the desktop app's **Code** tab, which runs a Claude Code session on your computer. It does not work in the regular chat, because chat runs code in a cloud sandbox that cannot create scheduled jobs on your machine.
+
+1. Open the **Code** tab and choose a local folder.
+2. Run the install commands above, then `/agencykit setup`.
+3. Check that the Claude Code CLI is on your PATH. Scheduled runs call `claude -p` directly, without the app. In a terminal, run:
+
+   ```
+   claude --version
+   ```
+
+   If the command is not found, install Claude Code from https://claude.com/claude-code and log in with `claude`. Without the CLI, agents that only run scripts still work, but any run that needs Claude fails.
+4. Set up the long-lived token as described above.
+
+The app does not need to stay open. Agents run from Task Scheduler or launchd, and the hub runs on its own.
+
 ### Update
 
 ```
