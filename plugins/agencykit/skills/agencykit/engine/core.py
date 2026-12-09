@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -197,7 +197,14 @@ def outputs_of(cfg: dict, kind: str) -> list[dict]:
 
 
 def schedule_of(cfg: dict) -> list[dict]:
-    return [{"days": t.get("days", "daily"), "time": t["time"]} for t in triggers_of(cfg, "schedule")]
+    """Schedule entries: {"days", "time"} for clock times, {"every_minutes": n} for intervals."""
+    out = []
+    for t in triggers_of(cfg, "schedule"):
+        if t.get("every_minutes"):
+            out.append({"every_minutes": int(t["every_minutes"])})
+        else:
+            out.append({"days": t.get("days", "daily"), "time": t["time"]})
+    return out
 
 
 def message_channels(cfg: dict) -> list[str]:
@@ -244,9 +251,14 @@ def validate_agent(cfg: dict) -> list[str]:
         k = t.get("type")
         if k not in TRIGGER_TYPES:
             errs.append(f"triggers[{i}].type must be one of {TRIGGER_TYPES}")
+        elif k == "schedule" and t.get("every_minutes") is not None:
+            n = t["every_minutes"]
+            if not isinstance(n, int) or not 1 <= n <= 1440 or 1440 % n:
+                errs.append(f"triggers[{i}].every_minutes must be a whole number of minutes that divides a day "
+                            "(1, 2, 3, 5, 10, 15, 20, 30, 60, 120, ... 1440)")
         elif k == "schedule":
             if not TIME_RE.match(str(t.get("time", ""))):
-                errs.append(f"triggers[{i}].time must be HH:MM (24h)")
+                errs.append(f"triggers[{i}].time must be HH:MM (24h) (or use every_minutes)")
             days = t.get("days", "daily")
             if days != "daily" and (not isinstance(days, list) or not days or any(d not in DAYS for d in days)):
                 errs.append(f"triggers[{i}].days must be 'daily' or a list of {DAYS}")
@@ -311,6 +323,10 @@ def _can_receive(ch: dict) -> bool:
 def describe_schedule(schedule: list[dict]) -> str:
     parts = []
     for e in schedule:
+        if e.get("every_minutes"):
+            n = e["every_minutes"]
+            parts.append(f"every {n} min" if n < 60 or n % 60 else f"every {n // 60} h")
+            continue
         days = e.get("days", "daily")
         parts.append(f"{'daily' if days == 'daily' else ','.join(days)} {e['time']}")
     return "; ".join(parts)
@@ -352,7 +368,20 @@ def slots_between(schedule: list[dict], start: dt.datetime, end: dt.datetime) ->
     day = start.date()
     while day <= end.date():
         wd = DAYS[day.weekday()]
+        midnight = dt.datetime.combine(day, dt.time())
         for e in schedule:
+            if e.get("every_minutes"):  # aligned to midnight: 00:00, 00:02, 00:04, ...
+                step = e["every_minutes"]
+                first = max(0, int((start - midnight).total_seconds() // 60 // step))
+                k = first
+                while True:
+                    t = midnight + dt.timedelta(minutes=k * step)
+                    if t > end or t.date() != day:
+                        break
+                    if t > start:
+                        out.add(t)
+                    k += 1
+                continue
             days = e.get("days", "daily")
             if days == "daily" or wd in days:
                 h, m = map(int, e["time"].split(":"))
@@ -381,6 +410,17 @@ def load_state(name: str) -> dict:
 
 def save_state(name: str, state: dict) -> None:
     write_json(agent_dir(name) / "state.json", state)
+
+
+def log_missed(name: str, slots: list) -> None:
+    """One run-log line per missed slot, or a single summary line when many were missed."""
+    if not slots:
+        return
+    if len(slots) <= 3:
+        for t in slots:
+            append_run(name, {"status": "missed", "scheduled_for": iso(t)})
+    else:
+        append_run(name, {"status": "missed", "count": len(slots), "from": iso(slots[0]), "to": iso(slots[-1])})
 
 
 def append_run(name: str, entry: dict) -> None:

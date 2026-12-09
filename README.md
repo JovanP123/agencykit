@@ -17,7 +17,7 @@ Examples:
 
 | | |
 |---|---|
-| **Triggers** | schedule (daily or weekdays at a time) · a ping from another agent · a chat message to the agent's bot · a new or changed file in a folder · login/startup · webhook (local, or public via a cloudflared tunnel) |
+| **Triggers** | schedule (daily or weekdays at a time, or every N minutes) · a ping from another agent · a chat message to the agent's bot · a new or changed file in a folder · login/startup · webhook (local, or public via a cloudflared tunnel) |
 | **Inputs** | web pages and APIs · RSS feeds · folders · other agents' logs · Google Sheets. "Only new" inputs remember what they've already seen. |
 | **Outputs** | Telegram · WhatsApp · email · Slack · Discord · other agents · files in a folder · logs (JSONL, CSV, SQLite) · Google Sheets and Docs |
 | **Agent to agent** | Each wire runs in one of three modes: `always` (pass everything on), `agent` (the agent decides), or `approval` (it asks you first, and you reply with numbers or plain words). Each wire also chooses between one run per item and one run with the whole list. |

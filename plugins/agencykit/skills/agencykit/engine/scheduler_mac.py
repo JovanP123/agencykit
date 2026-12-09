@@ -45,6 +45,8 @@ def _launchctl(*args: str) -> subprocess.CompletedProcess:
 def _intervals(schedule: list[dict]) -> list[dict]:
     out = []
     for e in schedule:
+        if e.get("every_minutes"):
+            continue  # handled with StartInterval
         h, m = map(int, e["time"].split(":"))
         days = e.get("days", "daily")
         if days == "daily":
@@ -89,7 +91,12 @@ def install_agent(cfg: dict) -> None:
         uninstall(cfg["name"])
         return
     plist = _base(cfg["name"], ["run", cfg["name"], "--trigger", "schedule"])
-    plist["StartCalendarInterval"] = _intervals(sched)
+    cal = _intervals(sched)
+    if cal:
+        plist["StartCalendarInterval"] = cal
+    every = [e["every_minutes"] for e in sched if e.get("every_minutes")]
+    if every:
+        plist["StartInterval"] = min(every) * 60
     _load(cfg["name"], plist)
 
 

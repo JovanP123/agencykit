@@ -273,8 +273,7 @@ def _execute(name: str, event: dict) -> int:
                 info["trigger"] = "catch-up"
                 info["missed_runs"] = len(pending)
         else:
-            for t in (pending if late else pending[:-1]):
-                core.append_run(name, {"status": "missed", "scheduled_for": core.iso(t)})
+            core.log_missed(name, pending if late else pending[:-1])
             if late:
                 state["last_slot_handled"] = core.iso(slot)
                 core.save_state(name, state)
@@ -466,8 +465,7 @@ def reconcile() -> None:
             if not lock.acquire(wait=False):
                 continue
             try:
-                for m in missed:
-                    core.append_run(name, {"status": "missed", "scheduled_for": core.iso(m)})
+                core.log_missed(name, missed)
                 state = core.load_state(name)
                 state["last_slot_handled"] = core.iso(missed[-1])
                 core.save_state(name, state)

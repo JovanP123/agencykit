@@ -37,6 +37,11 @@ def _calendar_triggers(schedule: list[dict]) -> str:
     today = dt.date.today().isoformat()
     out = []
     for e in schedule:
+        if e.get("every_minutes"):  # repeats all day, aligned to midnight like the engine's slot math
+            out.append(f"<TimeTrigger><StartBoundary>{today}T00:00:00</StartBoundary><Enabled>true</Enabled>"
+                       f"<Repetition><Interval>PT{e['every_minutes']}M</Interval><StopAtDurationEnd>false</StopAtDurationEnd>"
+                       f"</Repetition></TimeTrigger>")
+            continue
         start = f"{today}T{e['time']}:00"
         days = e.get("days", "daily")
         if days == "daily":

@@ -69,7 +69,7 @@ triggers ──> [inputs gathered] ──> script (deterministic) ──> Claude
 
 | type | config | woken when |
 |---|---|---|
-| `schedule` | `"days": "daily"` or `["MON", ...]`, `"time": "HH:MM"` | at that time. This is an OS job, so it works even if the hub is down. `inevitable: true` means one catch-up run after downtime. |
+| `schedule` | `"days": "daily"` or `["MON", ...]`, `"time": "HH:MM"`; or `"every_minutes": N` (N divides a day: 1, 2, 5, 15, 60, ...) | at that time, or every N minutes aligned to midnight. This is an OS job, so it works even if the hub is down. `inevitable: true` means one catch-up run after downtime. |
 | `agent` | `"from": "<agent>"` (documentation; the sender's output does the wiring) | another agent pings it |
 | `message` | `"channel": "<channel>"` | the user writes to the agent's bot. This is a conversation: the agent sees the thread and replies there. |
 | `file` | `"path"`, `"pattern": "*.mp4"`, `"recursive": false` | a file is created or modified in the folder, once its size is stable |
