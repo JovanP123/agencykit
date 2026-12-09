@@ -158,7 +158,7 @@ def _run_claude(cfg: dict, s: dict, env: dict, run_dir: Path, event: dict, promp
     if not claude:
         raise RuntimeError("claude CLI not found; run `agency doctor`")
     mcp = {"mcpServers": {
-        "agentkit": {
+        "agency": {
             "command": s["python_path"],
             "args": [str(core.ENGINE / "mcp_server.py"), "--agent", cfg["name"], "--run-dir", str(run_dir)],
             "env": {"AGENCY_HOME": str(core.HOME)},

@@ -135,7 +135,7 @@ Script everything deterministic: parse feeds, filter, dedupe against the log, co
 - `mode: "hybrid"`: the script runs first. It finishes with `ak.done(msg)`, or calls `ak.handoff(context)` to pass the rest to Claude. This is usually right, and `ak.done("")` when there is nothing new costs nothing.
 - `mode: "llm"`: Claude only.
 
-Script helper (`import agentkit as ak`):
+Script helper (`import agencykit as ak`):
 - `ak.event()` and `ak.inputs()`
 - `ak.emit(items, to=None)`, `ak.trigger(agent, payload)`, `ak.propose(agent, items, question)`
 - `ak.send(text, channel=None)`, `ak.done(msg)`, `ak.handoff(context)`
@@ -193,7 +193,7 @@ Change `agent.json`, the script or `memory.md`, then run `CTL install <name>`. T
 
 ## Permissions (allowed_tools)
 
-Runs use `--permission-mode dontAsk`: any tool not listed is denied. The agentkit MCP tools are always allowed. Keep the list minimal:
+Runs use `--permission-mode dontAsk`: any tool not listed is denied. The agency MCP tools are always allowed. Keep the list minimal:
 
 - Read-only: `["Read", "Glob", "Grep"]`
 - Web: add `"WebSearch", "WebFetch"`

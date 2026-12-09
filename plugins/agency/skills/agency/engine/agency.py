@@ -41,7 +41,7 @@ import core  # noqa: E402
 
 SCRIPT_TEMPLATES = {
     "py": '''"""Deterministic part of the agent. Do here everything that does not need judgment."""
-import agentkit as ak
+import agencykit as ak
 
 ev = ak.event()        # what woke the agent (type, payload, text...)
 inp = ak.inputs()      # inputs fetched by the engine (see agent.json "inputs")
@@ -85,10 +85,16 @@ def sync_engine() -> bool:
         return False  # already running from the installed copy
     core.ENGINE.mkdir(parents=True, exist_ok=True)
     changed = False
+    names = set()
     for src in core.SOURCE_ENGINE.glob("*.py"):
+        names.add(src.name)
         dst = core.ENGINE / src.name
         if not dst.exists() or dst.read_bytes() != src.read_bytes():
             shutil.copy2(src, dst)
+            changed = True
+    for old in core.ENGINE.glob("*.py"):  # files removed or renamed in this version
+        if old.name not in names:
+            old.unlink()
             changed = True
     example = core.SOURCE_ENGINE.parent / "channels.example.json"
     if example.exists():

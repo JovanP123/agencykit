@@ -1,6 +1,6 @@
 """Helper for agent scripts (the deterministic part of an agent).
 
-    import agentkit as ak
+    import agencykit as ak
 
     ev = ak.event()                  # what woke the agent: {"type": "agent"|"message"|..., "payload": ...}
     feed = ak.inputs()["feed"]       # inputs the engine already fetched (rss, url, folder, log, sheet)
@@ -15,7 +15,7 @@
 Also: ak.send(text, channel=None), ak.memory(), ak.set_memory(text), ak.shared(), ak.set_shared(text),
 ak.missed_runs(), ak.trigger_type(), ak.agent_dir(), ak.run_dir(), ak.config(), ak.read_log(log, agent=None).
 
-The runner puts the engine folder on PYTHONPATH, so `import agentkit` just works.
+The runner puts the engine folder on PYTHONPATH, so `import agencykit` just works.
 """
 from __future__ import annotations
 

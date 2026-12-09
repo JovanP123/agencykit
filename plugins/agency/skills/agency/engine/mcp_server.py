@@ -183,7 +183,7 @@ def main() -> None:
             continue  # notification
         if method == "initialize":
             result = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-06-18"),
-                      "capabilities": {"tools": {}}, "serverInfo": {"name": "agentkit", "version": core.VERSION}}
+                      "capabilities": {"tools": {}}, "serverInfo": {"name": "agency", "version": core.VERSION}}
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
