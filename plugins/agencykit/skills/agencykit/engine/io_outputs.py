@@ -131,6 +131,16 @@ def say(cfg: dict, channel: str, text: str, subject: str | None = None) -> None:
         core.append_thread(cfg["name"], channel, "agent", text)
 
 
+def send_checklist(cfg: dict, channel: str, title: str, items: list) -> dict:
+    """Send a tap-to-tick checklist (see core.new_checklist) and keep its state."""
+    cl = core.new_checklist(channel, title, items)
+    cl["message_id"] = notify.send_checklist(channel, cfg["name"], cl)
+    core.save_checklist(cfg["name"], cl)
+    if not core.DRY_RUN and channel in core.message_channels(cfg):
+        core.append_thread(cfg["name"], channel, "agent", core.checklist_text(cl))
+    return cl
+
+
 # ---------------------------------------------------------------- dispatch
 
 def dispatch(cfg: dict, event: dict, result: str, run_dir: Path) -> list[str]:

@@ -12,6 +12,7 @@
     ak.trigger("script-maker", new[0])                                     # or ping directly
     ak.handoff(f"New items:\\n{new}")  # let Claude handle the rest (hybrid mode)
 
+Checklists: ak.send_checklist(title, items) sends tap-to-tick items (Telegram buttons), ak.checklists() reads ticks.
 Also: ak.send(text, channel=None), ak.memory(), ak.set_memory(text), ak.shared(), ak.set_shared(text),
 ak.missed_runs(), ak.trigger_type(), ak.agent_dir(), ak.run_dir(), ak.config(), ak.read_log(log, agent=None).
 Trigger table: ak.trigger_table(agent=None), ak.schedule_at(when, payload=None, agent=None),
@@ -90,6 +91,18 @@ def send(text: str, channel: str | None = None, subject: str | None = None) -> N
     targets = [channel] if channel else ([ev["channel"]] if ev.get("type") == "message" else core.result_channels(cfg))
     for ch in targets:
         _tools().call("send_message", {"channel": ch, "text": text, "subject": subject})
+
+
+def send_checklist(title: str, items: list[str], channel: str | None = None) -> str:
+    """Send a tap-to-tick checklist (Telegram buttons; text elsewhere). Returns its id."""
+    args = {"title": title, "items": items, **({"channel": channel} if channel else {})}
+    return _tools().call("send_checklist", args).split()[2]
+
+
+def checklists(last: int = 5, agent: str | None = None) -> list[dict]:
+    """Recent checklists, newest last: {id, title, created, items: [{text, done, done_at}]}."""
+    cls = sorted(core.load_checklists(agent or _NAME).values(), key=lambda c: c["created"])
+    return cls[-last:]
 
 
 def emit(items: list, to: list[str] | None = None) -> None:

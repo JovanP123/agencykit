@@ -112,6 +112,26 @@ def on_message(channel: str, text: str, sender) -> None:
         core.log_exception(f"hub on_message {channel}")
 
 
+TAP_RE = re.compile(r"^ck:([a-z0-9][a-z0-9-]*):([0-9a-f]+):(\d+)$")
+
+
+def on_tap(channel: str, data: str, callback_id: str) -> None:
+    """A checklist button was tapped: toggle the item and redraw the buttons. No run starts."""
+    try:
+        m = TAP_RE.match(data)
+        cl = None
+        if m and m.group(1) in core.agent_names():
+            cl = core.toggle_checklist(m.group(1), m.group(2), int(m.group(3)), channel)
+        if not cl:
+            notify.answer_tap(channel, callback_id, "This checklist is no longer active.")
+            return
+        notify.update_checklist(channel, m.group(1), cl)
+        it = cl["items"][int(m.group(3))]
+        notify.answer_tap(channel, callback_id, "Done ✓" if it["done"] else "Unticked")
+    except Exception:
+        core.log_exception(f"hub on_tap {channel}")
+
+
 # ---------------------------------------------------------------- webhook server
 
 class Hook(BaseHTTPRequestHandler):
@@ -279,7 +299,11 @@ def main() -> int:
     tunnel = None
     try:
         channels = {c for a in _agents() if a["enabled"] for c in core.message_channels(a)}
-        STATUS["listeners"] = listeners.build(channels, on_message, STOP)
+        # send-only Telegram channels too: their checklist buttons must answer taps
+        chans = core.channels_config()
+        channels |= {c for a in _agents() if a["enabled"] for c in core.sendable_channels(a)
+                     if (chans.get(c) or {}).get("type") == "telegram"}
+        STATUS["listeners"] = listeners.build(channels, on_message, STOP, on_tap)
         for l in STATUS["listeners"]:
             l.start()
         if any(core.triggers_of(a, "webhook") for a in _agents()):

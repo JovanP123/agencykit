@@ -68,9 +68,10 @@ class Listener(threading.Thread):
 class TelegramListener(Listener):
     """One per bot token. chats: {chat_id(str): channel_name}."""
 
-    def __init__(self, token: str, chats: dict, on_message, stop, api_base: str = "https://api.telegram.org"):
+    def __init__(self, token: str, chats: dict, on_message, stop, api_base: str = "https://api.telegram.org",
+                 on_tap=None):
         super().__init__(f"telegram:{token[:8]}", on_message, stop)
-        self.token, self.chats, self.api = token, chats, api_base
+        self.token, self.chats, self.api, self.on_tap = token, chats, api_base, on_tap
 
     def loop(self) -> None:
         key = f"telegram:{self.token.split(':')[0]}"
@@ -78,9 +79,17 @@ class TelegramListener(Listener):
         self.status = "listening"
         while not self.stop.is_set():
             data = _get_json(f"{self.api}/bot{self.token}/getUpdates?timeout=25&offset={offset}"
-                             "&allowed_updates=%5B%22message%22%5D", timeout=40)
+                             "&allowed_updates=%5B%22message%22%2C%22callback_query%22%5D", timeout=40)
             for u in data.get("result", []):
                 offset = u["update_id"] + 1
+                cq = u.get("callback_query")
+                if cq:  # a tap on an inline button (checklists)
+                    chat = str(((cq.get("message") or {}).get("chat") or {}).get("id"))
+                    private_ok = not chat.lstrip("-").isdigit() or chat.startswith("-") \
+                        or str((cq.get("from") or {}).get("id")) == chat
+                    if chat in self.chats and private_ok and self.on_tap:
+                        self.on_tap(self.chats[chat], cq.get("data") or "", cq.get("id"))
+                    continue
                 m = u.get("message") or {}
                 chat = str((m.get("chat") or {}).get("id"))
                 text = m.get("text") or m.get("caption")
@@ -236,7 +245,7 @@ class DiscordListener(Listener):
             ws.close()
 
 
-def build(channels_needed: set[str], on_message, stop: threading.Event) -> list[Listener]:
+def build(channels_needed: set[str], on_message, stop: threading.Event, on_tap=None) -> list[Listener]:
     chans = core.channels_config()
     out: list[Listener] = []
     tg: dict[str, dict] = {}
@@ -254,5 +263,5 @@ def build(channels_needed: set[str], on_message, stop: threading.Event) -> list[
         elif k == "discord" and c.get("bot_token"):
             out.append(DiscordListener(name, c, on_message, stop))
     for (token, base), chats in tg.items():
-        out.append(TelegramListener(token, chats, on_message, stop, base))
+        out.append(TelegramListener(token, chats, on_message, stop, base, on_tap))
     return out

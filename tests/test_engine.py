@@ -318,6 +318,60 @@ class DryRun(unittest.TestCase):
         self.assertEqual(core.open_proposals("chatty"), {"p1": {"id": "p1"}})
 
 
+class Checklists(unittest.TestCase):
+    def _sent(self, agent="lister", items=("Read lecture 7", "Trace LRU")):
+        make_agent(agent)
+        cl = core.new_checklist("chan", "Today", list(items))
+        cl["message_id"] = 42
+        core.save_checklist(agent, cl)
+        return cl
+
+    def test_toggle_and_text(self):
+        cl = self._sent()
+        self.assertEqual(core.toggle_checklist("lister", cl["id"], 1, "chan")["items"][1]["done"], True)
+        self.assertIn("☑ Trace LRU", core.checklist_text(core.load_checklists("lister")[cl["id"]]))
+        self.assertFalse(core.toggle_checklist("lister", cl["id"], 1)["items"][1]["done"])
+        self.assertIsNone(core.toggle_checklist("lister", cl["id"], 1, "other-channel"))
+        self.assertIsNone(core.toggle_checklist("lister", cl["id"], 9))
+        with self.assertRaises(ValueError):
+            core.new_checklist("chan", "", [" ", ""])
+
+    def test_button_data_fits_telegram(self):
+        import notify
+        name = "a" * 40
+        cl = core.new_checklist("chan", "t", ["x" * 300] * 30)
+        rows = notify.checklist_markup(name, cl)["inline_keyboard"]
+        self.assertEqual(len(rows), 30)
+        self.assertTrue(all(len(r[0]["callback_data"].encode()) <= 64 for r in rows))
+        self.assertTrue(rows[29][0]["text"].startswith("☐ "))
+
+    def test_hub_tap_toggles_and_redraws(self):
+        import hub
+        cl = self._sent("tapper")
+        calls = []
+        with unittest.mock.patch.object(hub.notify, "update_checklist", lambda *a: calls.append(("draw", a[2]))), \
+                unittest.mock.patch.object(hub.notify, "answer_tap", lambda ch, cid, text=None: calls.append(("ans", text))):
+            hub.on_tap("chan", f"ck:tapper:{cl['id']}:0", "cb1")
+            hub.on_tap("chan", "ck:tapper:ffffff:0", "cb2")
+            hub.on_tap("chan", "garbage", "cb3")
+        self.assertTrue(core.load_checklists("tapper")[cl["id"]]["items"][0]["done"])
+        self.assertEqual(calls[0][0], "draw")
+        self.assertEqual(calls[1], ("ans", "Done ✓"))
+        self.assertEqual([c[1] for c in calls[2:]], ["This checklist is no longer active."] * 2)
+
+    def test_dry_run_sends_and_saves_nothing(self):
+        import io_outputs
+        cfg = make_agent("drylist")
+        old = core.DRY_RUN
+        core.DRY_RUN = True
+        try:
+            cl = io_outputs.send_checklist(cfg, "chan", "Plan", ["a", "b"])
+        finally:
+            core.DRY_RUN = old
+        self.assertIsNone(cl["message_id"])
+        self.assertEqual(core.load_checklists("drylist"), {})
+
+
 class Namespaces(unittest.TestCase):
     def _paths(self, ns):
         env = {**os.environ, "AGENCY_ROOT": str(TMP), "AGENCY_NS": ns}

@@ -147,8 +147,11 @@ Script helper (`import agencykit as ak`):
 - `ak.read_log(log, agent=None)`, `ak.memory()` / `ak.set_memory(text)`, `ak.shared()` / `ak.set_shared(text)`
 - `ak.missed_runs()`, `ak.trigger_type()`, `ak.agent_dir()`, `ak.run_dir()`, `ak.config()`
 - `ak.trigger_table(agent=None)`, `ak.schedule_at(when, payload=None, agent=None)`, `ak.edit_triggers(add=None, remove=None, agent=None)`
+- `ak.send_checklist(title, items, channel=None)` and `ak.checklists(last=5)`: see Checklists
 
-Claude gets the same through MCP tools: `emit_items`, `trigger_agent`, `propose`, `close_proposal`, `read_log`, `send_message`, `update_memory`, `update_shared_memory`, `trigger_table` and `edit_trigger_table`.
+Claude gets the same through MCP tools: `emit_items`, `trigger_agent`, `propose`, `close_proposal`, `read_log`, `send_message`, `update_memory`, `update_shared_memory`, `trigger_table`, `edit_trigger_table`, `send_checklist` and `checklists`.
+
+**Checklists:** `send_checklist` sends a message the user ticks off. On Telegram each item is a button under the message text: a tap ticks it, another tap unticks it. The hub handles taps, so no run starts and nothing is spent. Other channels get the list as text. The agent reads the ticks later with `checklists` (MCP) or `ak.checklists()`. Keep items short, under about 40 characters, so they fit on a phone. Use it for daily plans, to-dos and routines.
 
 Python scripts work on both systems. `.ps1` and `.cmd` work on Windows only, `.sh` on macOS only, and `.js` needs Node. Use the standard library unless the user agrees to `CTL deps` (pip). In script mode, a chat reply is the script's `ak.done(...)` message.
 

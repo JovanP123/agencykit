@@ -29,6 +29,17 @@ TOOLS = [
      "inputSchema": _schema({"channel": {"type": "string"}, "text": {"type": "string"},
                              "subject": {"type": "string"}}, ["channel", "text"])},
     {"name": "list_channels", "description": "List the channels you may message.", "inputSchema": _schema({})},
+    {"name": "send_checklist",
+     "description": "Send a checklist the user ticks off. On Telegram each item is a button under the message "
+                    "(tap = done, tap again = undone); elsewhere it is sent as text. `title` is the message "
+                    "text above the items; keep items short (under ~40 characters shows best on phones). "
+                    "Channel: defaults to the current chat, else your first result channel. Returns its id; "
+                    "read ticks later with `checklists`.",
+     "inputSchema": _schema({"title": {"type": "string"}, "items": {"type": "array", "items": {"type": "string"}},
+                             "channel": {"type": "string"}}, ["items"])},
+    {"name": "checklists",
+     "description": "Your recent checklists (newest last) with which items the user ticked and when.",
+     "inputSchema": _schema({"last": {"type": "integer"}})},
     {"name": "emit_items",
      "description": "Emit structured items (e.g. news records) for your outputs: logs, folders, sheets and agents "
                     "wired with mode 'always'. `to` limits them to some outputs by name.",
@@ -114,6 +125,16 @@ class Tools:
                 raise ValueError(f"channel '{ch}' is not one of yours: {core.sendable_channels(a)}")
             io_outputs.say(a, ch, args["text"], args.get("subject"))
             return f"sent to {ch}"
+        if name == "send_checklist":
+            ch = args.get("channel") or (self.event["channel"] if self.event.get("type") == "message"
+                                         else (core.result_channels(a) or core.sendable_channels(a) or [""])[0])
+            if ch not in core.sendable_channels(a):
+                raise ValueError(f"channel '{ch}' is not one of yours: {core.sendable_channels(a)}")
+            cl = io_outputs.send_checklist(a, ch, args.get("title") or "", list(args.get("items") or []))
+            return f"sent checklist {cl['id']} ({len(cl['items'])} items) to {ch}"
+        if name == "checklists":
+            cls = sorted(core.load_checklists(a["name"]).values(), key=lambda c: c["created"])
+            return json.dumps(cls[-int(args.get("last") or 5):], ensure_ascii=False, indent=1) if cls else "no checklists yet"
         if name == "emit_items":
             if not self.run_dir:
                 raise ValueError("no run context")

@@ -136,6 +136,17 @@ Agents can edit it too. An agent may change the schedule rows of any agent that 
 "triggers": [{"type": "schedule", "at": "2026-12-12T09:00", "payload": {"card": "...", "interval_days": 1}}]
 ```
 
+### Checklists
+
+Agents can send checklists you tick off. On Telegram each item is a button under the message: tap it to tick it, tap again to untick it. Taps are handled by the hub, so they cost nothing. The agent reads what you ticked next time it runs, for example to carry unfinished tasks over to tomorrow's plan. On other channels the list arrives as text.
+
+```
+Thu 10.12 - today's plan (~120 min)
+Deadlines: web project in 12 days
+[ ☑ Web: build the nav bar (40m) ]
+[ ☐ OS: LRU vs FIFO, 3 frames (30m) ]
+```
+
 ### Namespaces
 
 A namespace is a separate set of agents with its own hub, webhook port, channels, shared memory and OS jobs. Use one to keep work and personal agents apart, or to try things without touching your real agents. Put `--ns <name>` before any command:

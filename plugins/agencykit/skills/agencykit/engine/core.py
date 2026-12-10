@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.7.2"
+VERSION = "2.8.0"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -1004,6 +1004,68 @@ def save_proposals(name: str, data: dict) -> None:
         dry_note(f"proposals of {name}: would save {len(data)} open")
         return
     write_json(proposals_path(name), data)
+
+
+# ---------------------------------------------------------------- checklists (tap-to-tick messages)
+# On Telegram each item is an inline button under the message; a tap toggles it (the hub handles the
+# tap, no run starts). Other channels get the same list as text. Agents read the state back.
+
+CHECKLIST_KEEP = 60
+CHECKLIST_MAX_ITEMS = 30
+
+
+def checklists_path(name: str) -> Path:
+    return agent_dir(name) / "checklists.json"
+
+
+def load_checklists(name: str) -> dict:
+    return read_json(checklists_path(name), {}) or {}
+
+
+def new_checklist(channel: str, title: str, items: list) -> dict:
+    items = [str(i).strip() for i in (items or []) if str(i).strip()]
+    if not items:
+        raise ValueError("a checklist needs at least one item")
+    if len(items) > CHECKLIST_MAX_ITEMS:
+        raise ValueError(f"at most {CHECKLIST_MAX_ITEMS} items per checklist")
+    return {"id": os.urandom(3).hex(), "channel": channel, "title": (title or "").strip(),
+            "created": iso(now()), "message_id": None,
+            "items": [{"text": t, "done": False, "done_at": None} for t in items]}
+
+
+def _checklists_lock(name: str) -> "FileLock":
+    return FileLock(agent_dir(name) / ".checklists.lock", stale_seconds=60)
+
+
+def save_checklist(name: str, cl: dict) -> None:
+    if DRY_RUN:
+        dry_note(f"checklist of {name}: would save {cl['id']} ({len(cl['items'])} items)")
+        return
+    with _checklists_lock(name):
+        d = load_checklists(name)
+        d[cl["id"]] = cl
+        keep = sorted(d.values(), key=lambda c: c["created"])[-CHECKLIST_KEEP:]
+        write_json(checklists_path(name), {c["id"]: c for c in keep})
+
+
+def toggle_checklist(name: str, cid: str, i: int, channel: str | None = None) -> dict | None:
+    """Tick or untick item i. None if the checklist or item is unknown (or on another channel)."""
+    with _checklists_lock(name):
+        d = load_checklists(name)
+        cl = d.get(cid)
+        if not cl or not 0 <= i < len(cl["items"]) or (channel and cl.get("channel") != channel):
+            return None
+        it = cl["items"][i]
+        it["done"] = not it["done"]
+        it["done_at"] = iso(now()) if it["done"] else None
+        write_json(checklists_path(name), d)
+        return cl
+
+
+def checklist_text(cl: dict) -> str:
+    lines = [cl["title"]] if cl.get("title") else []
+    lines += [("☑ " if it["done"] else "☐ ") + it["text"] for it in cl["items"]]
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- secrets: webhook tokens

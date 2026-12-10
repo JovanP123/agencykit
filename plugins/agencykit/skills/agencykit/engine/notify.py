@@ -45,14 +45,65 @@ def channel_label(channel: str) -> str:
     return f"{channel} ({load_channels().get(channel, {}).get('type', '?')})"
 
 
-def _post_json(url: str, payload: dict, headers: dict | None = None) -> None:
+def _post_json(url: str, payload: dict, headers: dict | None = None) -> dict:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "User-Agent": UA, **(headers or {})},
     )
     with urllib.request.urlopen(req, timeout=30) as r:
-        r.read()
+        body = r.read()
+    try:
+        return json.loads(body or b"{}")
+    except ValueError:
+        return {}
+
+
+def _telegram(ch: dict, method: str, payload: dict) -> dict:
+    return _post_json(f"{ch.get('api_base', 'https://api.telegram.org')}/bot{ch['bot_token']}/{method}", payload)
+
+
+# ---------------------------------------------------------------- checklists (see core.new_checklist)
+
+def checklist_markup(agent: str, cl: dict) -> dict:
+    """One full-width button per item; callback_data stays under Telegram's 64 bytes."""
+    return {"inline_keyboard": [[{"text": ("☑ " if it["done"] else "☐ ") + it["text"][:200],
+                                  "callback_data": f"ck:{agent}:{cl['id']}:{i}"}]
+                                for i, it in enumerate(cl["items"])]}
+
+
+def send_checklist(channel: str, agent: str, cl: dict) -> int | None:
+    """Send a checklist. Telegram: tappable buttons, returns the message id. Elsewhere: plain text."""
+    if core.DRY_RUN:
+        core.dry_note(f"would send checklist to {channel}:\n{core.checklist_text(cl)}")
+        return None
+    channels = load_channels()
+    if channel not in channels:
+        raise KeyError(f"channel '{channel}' is not defined in config/channels.json")
+    ch = channels[channel]
+    if ch.get("type") != "telegram":
+        send(channel, core.checklist_text(cl))
+        return None
+    parts = _chunks(cl.get("title") or "Checklist", 4000)
+    for part in parts[:-1]:
+        _telegram(ch, "sendMessage", {"chat_id": ch["chat_id"], "text": part, "disable_web_page_preview": True})
+    r = _telegram(ch, "sendMessage", {"chat_id": ch["chat_id"], "text": parts[-1], "disable_web_page_preview": True,
+                                      "reply_markup": checklist_markup(agent, cl)})
+    return (r.get("result") or {}).get("message_id")
+
+
+def update_checklist(channel: str, agent: str, cl: dict) -> None:
+    ch = load_channels().get(channel) or {}
+    if ch.get("type") == "telegram" and cl.get("message_id"):
+        _telegram(ch, "editMessageReplyMarkup", {"chat_id": ch["chat_id"], "message_id": cl["message_id"],
+                                                 "reply_markup": checklist_markup(agent, cl)})
+
+
+def answer_tap(channel: str, callback_id: str, text: str | None = None) -> None:
+    """Stop the button's loading spinner (Telegram requires an answer to every tap)."""
+    ch = load_channels().get(channel) or {}
+    if ch.get("type") == "telegram":
+        _telegram(ch, "answerCallbackQuery", {"callback_query_id": callback_id, **({"text": text} if text else {})})
 
 
 def _chunks(text: str, size: int) -> list[str]:
