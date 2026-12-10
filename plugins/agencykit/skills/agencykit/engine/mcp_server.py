@@ -152,6 +152,11 @@ class Tools:
             if mode == "approval" and self.event.get("type") != "message":
                 raise ValueError(f"{args['agent']} needs the user's approval: use propose, then wait for their reply")
             payload = args["payload"]
+            if isinstance(payload, str) and payload.strip()[:1] in ("{", "["):
+                try:  # models sometimes pass the JSON as a string; deliver the structure they meant
+                    payload = json.loads(payload, strict=False)
+                except ValueError:
+                    pass
             payload = payload if o.get("batch", "item") == "item" else [payload]
             evs = core.ping_agent(a["name"], args["agent"], payload, batch="item",
                                   chain=self.event.get("chain"), note=args.get("note"))

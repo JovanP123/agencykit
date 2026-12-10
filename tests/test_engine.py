@@ -372,6 +372,19 @@ class Checklists(unittest.TestCase):
         self.assertEqual(core.load_checklists("drylist"), {})
 
 
+class TriggerPayload(unittest.TestCase):
+    def test_json_string_payload_is_parsed(self):
+        from mcp_server import Tools
+        make_agent("receiver")
+        cfg = make_agent("sender", outputs=[{"type": "agent", "agent": "receiver", "mode": "agent"}])
+        raw = '{"ops": [{"op": "cards", "q": "Што е семафор?\tline\nbreak"}]}'
+        Tools(cfg, None).call("trigger_agent", {"agent": "receiver", "payload": raw})
+        ev = core.read_json(core.queue_files("receiver")[-1])
+        self.assertEqual(ev["payload"]["ops"][0]["q"], "Што е семафор?\tline\nbreak")
+        Tools(cfg, None).call("trigger_agent", {"agent": "receiver", "payload": "plain text {"})
+        self.assertEqual(core.read_json(core.queue_files("receiver")[-1])["payload"], "plain text {")
+
+
 class Namespaces(unittest.TestCase):
     def _paths(self, ns):
         env = {**os.environ, "AGENCY_ROOT": str(TMP), "AGENCY_NS": ns}
