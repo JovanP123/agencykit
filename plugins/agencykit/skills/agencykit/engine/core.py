@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.7.1"
+VERSION = "2.7.2"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -966,11 +966,18 @@ def thread_path(name: str, channel: str) -> Path:
     return agent_dir(name) / "threads" / f"{channel}.jsonl"
 
 
+_DRY_THREAD: list[dict] = []  # dry runs: messages kept in memory only, so the prompt still sees them
+
+
 def append_thread(name: str, channel: str, role: str, text: str, **extra) -> None:
+    rec = {"ts": iso(now()), "role": role, "text": text, **extra}
+    if DRY_RUN:
+        _DRY_THREAD.append({**rec, "_agent": name, "_channel": channel})
+        return
     p = thread_path(name, channel)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ts": iso(now()), "role": role, "text": text, **extra}, ensure_ascii=False) + "\n")
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     lines = p.read_text(encoding="utf-8").splitlines()
     if len(lines) > 400:  # keep the file small; old turns live on only through refined memory
         write_text_atomic(p, "\n".join(lines[-200:]) + "\n")
@@ -978,9 +985,10 @@ def append_thread(name: str, channel: str, role: str, text: str, **extra) -> Non
 
 def read_thread(name: str, channel: str, n: int) -> list[dict]:
     p = thread_path(name, channel)
-    if not p.exists():
-        return []
-    return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()[-n:] if l.strip()]
+    saved = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()[-n:] if l.strip()] if p.exists() else []
+    dry = [{k: v for k, v in m.items() if not k.startswith("_")} for m in _DRY_THREAD
+           if m["_agent"] == name and m["_channel"] == channel]
+    return (saved + dry)[-n:]
 
 
 def proposals_path(name: str) -> Path:
@@ -992,6 +1000,9 @@ def open_proposals(name: str) -> dict:
 
 
 def save_proposals(name: str, data: dict) -> None:
+    if DRY_RUN:
+        dry_note(f"proposals of {name}: would save {len(data)} open")
+        return
     write_json(proposals_path(name), data)
 
 

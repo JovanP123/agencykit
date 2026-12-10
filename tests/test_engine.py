@@ -302,6 +302,21 @@ class DryRun(unittest.TestCase):
         self.assertFalse((core.agent_dir("dry") / "data" / "picks.jsonl").exists())
         self.assertFalse((core.agent_dir("dry") / "runs.jsonl").exists())
 
+    def test_chat_thread_and_proposals_untouched(self):
+        make_agent("chatty")
+        core.save_proposals("chatty", {"p1": {"id": "p1"}})
+        old = core.DRY_RUN
+        core.DRY_RUN = True
+        try:
+            core.append_thread("chatty", "chan", "user", "hello in a dry run")
+            self.assertEqual(core.read_thread("chatty", "chan", 20)[-1]["text"], "hello in a dry run")
+            core.save_proposals("chatty", {})
+        finally:
+            core.DRY_RUN = old
+            core._DRY_THREAD.clear()
+        self.assertFalse(core.thread_path("chatty", "chan").exists())
+        self.assertEqual(core.open_proposals("chatty"), {"p1": {"id": "p1"}})
+
 
 class Namespaces(unittest.TestCase):
     def _paths(self, ns):
