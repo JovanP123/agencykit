@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -140,25 +140,34 @@ def parse_iso(s: str | None) -> dt.datetime | None:
     return dt.datetime.fromisoformat(s) if s else None
 
 
+def _retry(fn, tries: int = 10, wait: float = 0.05):
+    """On Windows a file being replaced (os.replace) or read by another process, or scanned
+    by antivirus, briefly raises PermissionError. Retry for up to about half a second."""
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def read_json(path: Path, default=None):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(_retry(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return default
 
 
 def write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    _retry(lambda: tmp.write_text(text, encoding="utf-8"))
+    _retry(lambda: os.replace(tmp, path))
 
 
 def engine_log(msg: str) -> None:

@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -223,6 +224,39 @@ class LoadAgent(unittest.TestCase):
         (core.agent_dir("broken") / "agent.json").write_text("{", encoding="utf-8")
         with self.assertRaisesRegex(SystemExit, "not valid JSON"):
             core.load_agent("broken")
+
+
+class FileLocks(unittest.TestCase):
+    """Windows briefly refuses access to a file another process is replacing or reading."""
+
+    def _flaky(self, method, fails):
+        real = getattr(Path, method)
+        calls = {"n": 0}
+
+        def fake(self_, *a, **k):
+            calls["n"] += 1
+            if calls["n"] <= fails:
+                raise PermissionError(13, "Permission denied")
+            return real(self_, *a, **k)
+        return unittest.mock.patch.object(Path, method, fake)
+
+    def test_read_json_retries(self):
+        p = core.HOME / "locked.json"
+        core.write_json(p, {"a": 1})
+        with self._flaky("read_text", 3):
+            self.assertEqual(core.read_json(p), {"a": 1})
+
+    def test_write_json_retries(self):
+        p = core.HOME / "locked2.json"
+        with self._flaky("write_text", 3):
+            core.write_json(p, {"b": 2})
+        self.assertEqual(core.read_json(p), {"b": 2})
+
+    def test_gives_up_eventually(self):
+        p = core.HOME / "locked3.json"
+        core.write_json(p, {})
+        with self._flaky("read_text", 100), self.assertRaises(PermissionError):
+            core.read_json(p)
 
 
 class DryRun(unittest.TestCase):
