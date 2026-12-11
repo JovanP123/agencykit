@@ -9,6 +9,10 @@ from __future__ import annotations
 import fnmatch
 import html
 import re
+import socket
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -18,9 +22,62 @@ import io_outputs
 
 UA = "Mozilla/5.0 (compatible; Agency/2.0)"
 MAX_BYTES = 400_000
+OFFLINE_WAIT_SECONDS = 15 * 60  # how long a run waits for the internet to come back
+OFFLINE_POLL_SECONDS = 15
+
+
+class Offline(RuntimeError):
+    """The computer has no internet connection, so network inputs could not be fetched."""
+
+
+_gave_up = False  # waited the full time once in this run: later inputs fail at once
+
+
+def _network_error(e: Exception) -> bool:
+    """True when the request never reached a server (no DNS, no route), not when a server answered."""
+    if isinstance(e, urllib.error.HTTPError):
+        return False
+    if isinstance(e, urllib.error.URLError):
+        return isinstance(e.reason, OSError)
+    return isinstance(e, (socket.gaierror, ConnectionError, TimeoutError))
+
+
+def _online(host: str) -> bool:
+    try:
+        socket.getaddrinfo(host, 443)
+        return True
+    except OSError:
+        return False
+
+
+def _wait_online(url: str) -> bool:
+    global _gave_up
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if _gave_up or not host:
+        return False
+    deadline = time.time() + OFFLINE_WAIT_SECONDS
+    core.engine_log(f"offline: waiting up to {OFFLINE_WAIT_SECONDS // 60} min for {host}")
+    while time.time() < deadline:
+        time.sleep(OFFLINE_POLL_SECONDS)
+        if _online(host):
+            core.engine_log(f"online again: {host}")
+            return True
+    _gave_up = True
+    return False
 
 
 def _fetch(url: str) -> tuple[str, str]:
+    try:
+        return _fetch_once(url)
+    except Exception as e:
+        if not _network_error(e):
+            raise
+        if not _wait_online(url):
+            raise Offline(f"no internet connection ({e})") from e
+    return _fetch_once(url)
+
+
+def _fetch_once(url: str) -> tuple[str, str]:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=30) as r:
         raw = r.read(MAX_BYTES)
@@ -81,10 +138,15 @@ def _folder_files(path: str, pattern: str, recursive: bool) -> dict[str, dict]:
 
 
 def prepare(cfg: dict, event: dict) -> tuple[dict, dict]:
-    """Returns (inputs, cursor_updates). Errors are reported inside inputs, not raised."""
+    """Returns (inputs, cursor_updates). Errors are reported inside inputs, not raised, except one:
+    when the computer is offline and no web input could be fetched, it raises Offline, so the run
+    fails (and says why) instead of running on nothing."""
+    global _gave_up
+    _gave_up = False
     state = core.load_state(cfg["name"]).get("inputs", {})
     data: dict = {"trigger": event}
     updates: dict = {}
+    web_ok, offline = 0, []
     for idx, inp in enumerate(cfg["inputs"]):
         name = core.input_name(inp, idx)
         k = inp["type"]
@@ -124,8 +186,16 @@ def prepare(cfg: dict, event: dict) -> tuple[dict, dict]:
             elif k == "sheet":
                 import google_io
                 data[name] = google_io.read_range(inp["spreadsheet_id"], inp.get("range", "A:Z"))
+            if k in ("url", "rss"):
+                web_ok += 1
+        except Offline as e:
+            offline.append(name)
+            data[name] = {"error": str(e)[:300]}
         except Exception as e:
             data[name] = {"error": str(e)[:300]}
+    if offline and not web_ok:
+        raise Offline(f"no internet connection: could not fetch {', '.join(offline)} "
+                      f"(waited {OFFLINE_WAIT_SECONDS // 60} min)")
     return data, updates
 
 

@@ -385,6 +385,47 @@ class TriggerPayload(unittest.TestCase):
         self.assertEqual(core.read_json(core.queue_files("receiver")[-1])["payload"], "plain text {")
 
 
+class OfflineInputs(unittest.TestCase):
+    def _prepare(self, fetch, inputs):
+        import io_inputs
+        cfg = make_agent("feeder", inputs=inputs)
+        with unittest.mock.patch.object(io_inputs, "_fetch_once", fetch), \
+                unittest.mock.patch.object(io_inputs, "OFFLINE_WAIT_SECONDS", 0):
+            return io_inputs.prepare(cfg, {"type": "manual"})
+
+    def test_offline_fails_the_run(self):
+        import socket
+        import urllib.error
+        import io_inputs
+
+        def down(url):
+            raise urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+        with self.assertRaises(io_inputs.Offline):
+            self._prepare(down, [{"type": "url", "name": "a", "url": "https://a.example"},
+                                 {"type": "rss", "name": "b", "url": "https://b.example/feed"}])
+
+    def test_one_host_down_is_only_an_input_error(self):
+        import socket
+        import urllib.error
+
+        def fetch(url):
+            if "a.example" in url:
+                raise urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+            return "hello", "text/plain"
+        data, _ = self._prepare(fetch, [{"type": "url", "name": "a", "url": "https://a.example"},
+                                        {"type": "url", "name": "b", "url": "https://b.example"}])
+        self.assertIn("error", data["a"])
+        self.assertEqual(data["b"], "hello")
+
+    def test_http_error_is_not_offline(self):
+        import urllib.error
+
+        def fetch(url):
+            raise urllib.error.HTTPError(url, 503, "down", {}, None)
+        data, _ = self._prepare(fetch, [{"type": "url", "name": "a", "url": "https://a.example"}])
+        self.assertIn("503", data["a"]["error"])
+
+
 class Namespaces(unittest.TestCase):
     def _paths(self, ns):
         env = {**os.environ, "AGENCY_ROOT": str(TMP), "AGENCY_NS": ns}
