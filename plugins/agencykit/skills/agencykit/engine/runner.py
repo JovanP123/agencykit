@@ -377,6 +377,8 @@ def _execute(name: str, event: dict) -> int:
                 (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
                 result = f"(dry run without Claude: the prompt it would get is in {run_dir / 'prompt.md'})"
             else:
+                if not env.get("ANTHROPIC_BASE_URL"):
+                    io_inputs.wait_for_internet("api.anthropic.com")
                 data = _run_claude(cfg, s, env, run_dir, event, prompt, _claude_budget(cfg))
                 result, cost = str(data.get("result", "")), data.get("total_cost_usd")
     except BudgetReached as e:

@@ -66,6 +66,14 @@ def _wait_online(url: str) -> bool:
     return False
 
 
+def wait_for_internet(host: str) -> None:
+    """Before a step that needs the internet (Claude's API): wait for it, or raise Offline."""
+    if _online(host):
+        return
+    if not _wait_online(f"https://{host}/"):
+        raise Offline(f"no internet connection: {host} unreachable (waited {OFFLINE_WAIT_SECONDS // 60} min)")
+
+
 def _fetch(url: str) -> tuple[str, str]:
     try:
         return _fetch_once(url)

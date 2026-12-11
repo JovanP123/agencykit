@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-VERSION = "2.8.2"
+VERSION = "2.8.3"
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -154,9 +154,19 @@ def _retry(fn, tries: int = 10, wait: float = 0.05):
 
 def read_json(path: Path, default=None):
     try:
-        return json.loads(_retry(lambda: path.read_text(encoding="utf-8")))
+        text = _retry(lambda: path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return default
+    if not text.strip("\x00 \t\r\n"):
+        # empty or all NUL bytes: what a power loss or hard reset leaves of a file being written.
+        # It holds no data, so treat it as missing (and set it aside) instead of failing forever.
+        try:
+            os.replace(path, path.with_name(path.name + ".corrupt"))
+            engine_log(f"{path}: was empty or zeroed (unclean shutdown?), moved to {path.name}.corrupt")
+        except OSError:
+            pass
+        return default
+    return json.loads(text)
 
 
 def write_json(path: Path, data) -> None:
@@ -165,9 +175,20 @@ def write_json(path: Path, data) -> None:
 
 def write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    _retry(lambda: tmp.write_text(text, encoding="utf-8"))
-    _retry(lambda: os.replace(tmp, path))
+    # a temp name per writer: with one shared name, two processes writing the same file at once
+    # (an old and a new hub during a restart) could move the other's half-written, empty file into place
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{os.urandom(3).hex()}.tmp")
+    def write():
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())  # on disk before the rename, so a crash cannot leave a zeroed file
+
+    try:
+        _retry(write)
+        _retry(lambda: os.replace(tmp, path))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def engine_log(msg: str) -> None:

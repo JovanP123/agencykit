@@ -385,6 +385,27 @@ class TriggerPayload(unittest.TestCase):
         self.assertEqual(core.read_json(core.queue_files("receiver")[-1])["payload"], "plain text {")
 
 
+class ZeroedFiles(unittest.TestCase):
+    def test_zeroed_json_reads_as_missing(self):
+        p = TMP / "zeroed.json"
+        p.write_bytes(b"\x00" * 64)
+        self.assertEqual(core.read_json(p, {"d": 1}), {"d": 1})
+        self.assertFalse(p.exists())
+        self.assertTrue((TMP / "zeroed.json.corrupt").exists())
+
+    def test_malformed_json_still_raises(self):
+        p = TMP / "broken.json"
+        p.write_text('{"a": ', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            core.read_json(p)
+
+    def test_write_leaves_no_temp_files(self):
+        p = TMP / "w" / "x.json"
+        core.write_json(p, {"a": 1})
+        self.assertEqual(core.read_json(p), {"a": 1})
+        self.assertEqual([f.name for f in p.parent.iterdir()], ["x.json"])
+
+
 class OfflineInputs(unittest.TestCase):
     def _prepare(self, fetch, inputs):
         import io_inputs
